@@ -172,7 +172,14 @@ function createSandboxDocument(compiledCode) {
       typeof node.type !== "string" ||
       !${JSON.stringify(ALLOWED_TAGS)}.includes(node.type)
     ) {
-      throw new Error("Unsupported preview element.");
+           throw new Error(
+        "Unsupported preview element: " +
+          (
+            typeof node.type === "string"
+              ? node.type
+              : Object.prototype.toString.call(node.type)
+          )
+      );
     }
 
     const element = document.createElement(node.type);
@@ -327,6 +334,10 @@ export default function GeneratedCodePreview({
   const activeControllerRef = useRef(null);
   const isMountedRef = useRef(false);
 
+  // Synchronous locks prevent duplicate operations before React rerenders.
+  const validationLockRef = useRef(false);
+  const generationLockRef = useRef(false);
+
   useEffect(() => {
     isMountedRef.current = true;
 
@@ -343,11 +354,20 @@ export default function GeneratedCodePreview({
     sourceToCompile = source,
     options = {}
   ) {
-    if (isValidating) {
+    const externalSignal = options.signal;
+
+    // Prevent concurrent validations.
+    // Allow validation initiated by the active AI generation.
+    if (
+      validationLockRef.current ||
+      (generationLockRef.current && !externalSignal)
+    ) {
       return false;
     }
 
-    const externalSignal = options.signal;
+    if (!isMountedRef.current) {
+      return false;
+    }
 
     const controller = externalSignal
       ? null
@@ -356,28 +376,26 @@ export default function GeneratedCodePreview({
     const requestSignal =
       externalSignal || controller.signal;
 
+    if (requestSignal.aborted) {
+      return false;
+    }
+
+    // Acquire the lock synchronously before any asynchronous work.
+    validationLockRef.current = true;
+
     if (controller) {
       activeControllerRef.current = controller;
     }
 
-    if (requestSignal.aborted || !isMountedRef.current) {
-      if (
-        controller &&
-        activeControllerRef.current === controller
-      ) {
-        activeControllerRef.current = null;
-      }
-
-      return false;
-    }
-
     setError("");
-    // Keep the previous successful preview visible during validation.
     setIsValidating(true);
     setStatus("Validating generated code with backend...");
 
     try {
-      if (!sourceToCompile.trim()) {
+      if (
+        typeof sourceToCompile !== "string" ||
+        !sourceToCompile.trim()
+      ) {
         throw new Error("Generated source cannot be empty.");
       }
 
@@ -469,7 +487,6 @@ export default function GeneratedCodePreview({
         return false;
       }
 
-      // Keep the last successful preview if new code fails.
       setError(
         compileError.message ||
           "Generated code validation or compilation failed."
@@ -485,6 +502,9 @@ export default function GeneratedCodePreview({
         }
       }
 
+      // Release the synchronous lock regardless of success or failure.
+      validationLockRef.current = false;
+
       if (isMountedRef.current) {
         setIsValidating(false);
       }
@@ -493,12 +513,18 @@ export default function GeneratedCodePreview({
 
   // STEP 2: Stream JSX tokens from the backend.
   async function generateWithAI() {
-    if (isGenerating || isValidating) {
+    if (
+      generationLockRef.current ||
+      validationLockRef.current ||
+      !isMountedRef.current
+    ) {
       return;
     }
 
-    const previousSource = source;
+    // Acquire the generation lock synchronously.
+    generationLockRef.current = true;
 
+    const previousSource = source;
     const controller = new AbortController();
 
     activeControllerRef.current = controller;
@@ -700,11 +726,16 @@ export default function GeneratedCodePreview({
         );
       }
     } catch (generationError) {
+      if (!isMountedRef.current) {
+        return;
+      }
+
       if (
         controller.signal.aborted ||
-        generationError.name === "AbortError" ||
-        !isMountedRef.current
+        generationError.name === "AbortError"
       ) {
+        setSource(previousSource);
+        setStatus("AI generation cancelled.");
         return;
       }
 
@@ -716,7 +747,16 @@ export default function GeneratedCodePreview({
       );
 
       setStatus("AI generation failed");
-    } finally {
+        } finally {
+      // Restore the original editor content on every cancellation path.
+      if (
+        controller.signal.aborted &&
+        isMountedRef.current
+      ) {
+        setSource(previousSource);
+        setStatus("AI generation cancelled.");
+      }
+
       if (reader) {
         try {
           reader.releaseLock();
@@ -729,13 +769,31 @@ export default function GeneratedCodePreview({
         activeControllerRef.current = null;
       }
 
+      generationLockRef.current = false;
+
       if (isMountedRef.current) {
         setIsGenerating(false);
       }
     }
   }
 
-  // STEP 3: User interface.
+  // STEP 3: Cancel the active AI generation.
+  function cancelGeneration() {
+    if (!generationLockRef.current) {
+      return;
+    }
+
+    const controller = activeControllerRef.current;
+
+    if (!controller || controller.signal.aborted) {
+      return;
+    }
+
+    setStatus("Cancelling AI generation...");
+    controller.abort();
+  }
+
+  // STEP 4: User interface.
   return (
     <section
       style={{
@@ -759,6 +817,7 @@ export default function GeneratedCodePreview({
         onChange={(event) => setSource(event.target.value)}
         spellCheck={false}
         aria-label="Generated JSX source"
+        disabled={isGenerating || isValidating}
         style={{
           width: "100%",
           minHeight: "220px",
@@ -802,6 +861,23 @@ export default function GeneratedCodePreview({
             ? "Generating..."
             : "Generate with AI"}
         </button>
+
+        {isGenerating && (
+          <button
+            type="button"
+            onClick={cancelGeneration}
+            style={{
+              padding: "10px 16px",
+              border: "none",
+              borderRadius: "6px",
+              background: "#dc2626",
+              color: "#ffffff",
+              cursor: "pointer",
+            }}
+          >
+            Cancel Generation
+          </button>
+        )}
 
         <button
           type="button"
