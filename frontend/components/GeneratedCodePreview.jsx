@@ -24,10 +24,36 @@ export default function Preview() {
 `;
 
 const ALLOWED_TAGS = [
-  "div", "span", "p", "h1", "h2", "h3", "h4",
-  "section", "article", "header", "main", "footer",
-  "strong", "em", "small", "ul", "ol", "li",
-  "button", "label", "input", "img", "hr", "br",
+  "div",
+  "span",
+  "p",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "section",
+  "article",
+  "header",
+  "main",
+  "footer",
+  "strong",
+  "em",
+  "small",
+  "ul",
+  "ol",
+  "li",
+  "button",
+  "label",
+  "input",
+  "select",
+  "option",
+  "textarea",
+  "form",
+  "fieldset",
+  "legend",
+  "img",
+  "hr",
+  "br",
 ];
 
 function createSandboxDocument(compiledCode) {
@@ -68,6 +94,14 @@ function createSandboxDocument(compiledCode) {
     border-radius: 6px;
     background: #2563eb;
     color: white;
+    cursor: pointer;
+  }
+
+  input,
+  select,
+  textarea {
+    max-width: 100%;
+    box-sizing: border-box;
   }
 
   .preview-error {
@@ -172,7 +206,7 @@ function createSandboxDocument(compiledCode) {
       typeof node.type !== "string" ||
       !${JSON.stringify(ALLOWED_TAGS)}.includes(node.type)
     ) {
-           throw new Error(
+      throw new Error(
         "Unsupported preview element: " +
           (
             typeof node.type === "string"
@@ -221,12 +255,31 @@ function createSandboxDocument(compiledCode) {
 
       const allowed =
         name === "className" ||
+        name === "htmlFor" ||
         name === "id" ||
         name === "title" ||
         name === "role" ||
         name === "type" ||
         name === "placeholder" ||
         name === "value" ||
+        name === "defaultValue" ||
+        name === "name" ||
+        name === "disabled" ||
+        name === "required" ||
+        name === "multiple" ||
+        name === "selected" ||
+        name === "checked" ||
+        name === "readOnly" ||
+        name === "autoComplete" ||
+        name === "min" ||
+        name === "max" ||
+        name === "step" ||
+        name === "rows" ||
+        name === "cols" ||
+        name === "maxLength" ||
+        name === "minLength" ||
+        name === "pattern" ||
+        name === "accept" ||
         name === "alt" ||
         name === "src" ||
         name.startsWith("aria-") ||
@@ -249,13 +302,67 @@ function createSandboxDocument(compiledCode) {
       }
 
       const attributeName =
-        name === "className" ? "class" : name;
+        name === "className"
+          ? "class"
+          : name === "htmlFor"
+            ? "for"
+            : name;
 
-      element.setAttribute(attributeName, String(value));
+      const booleanAttributes = [
+        "disabled",
+        "required",
+        "multiple",
+        "selected",
+        "checked",
+        "readOnly",
+      ];
+
+      if (booleanAttributes.includes(name)) {
+        if (value === true) {
+          element.setAttribute(attributeName, "");
+        }
+
+        continue;
+      }
+
+      element.setAttribute(
+        attributeName,
+        String(value)
+      );
     }
 
     parent.appendChild(element);
+
     renderNode(props.children, element);
+
+    // Apply select values after option elements have been rendered.
+    if (node.type === "select") {
+      const selectedValue =
+        props.value !== undefined
+          ? props.value
+          : props.defaultValue;
+
+      if (
+        Array.isArray(selectedValue) &&
+        element.multiple
+      ) {
+        const selectedValues = new Set(
+          selectedValue.map(String)
+        );
+
+        for (const option of element.options) {
+          option.selected = selectedValues.has(
+            option.value
+          );
+        }
+      } else if (
+        selectedValue !== undefined &&
+        selectedValue !== null &&
+        typeof selectedValue !== "object"
+      ) {
+        element.value = String(selectedValue);
+      }
+    }
   }
 
   try {
@@ -309,6 +416,7 @@ function createSandboxDocument(compiledCode) {
     );
   } catch (error) {
     const message = document.createElement("pre");
+
     message.className = "preview-error";
     message.textContent =
       error.message || "Preview rendering failed.";
@@ -334,7 +442,6 @@ export default function GeneratedCodePreview({
   const activeControllerRef = useRef(null);
   const isMountedRef = useRef(false);
 
-  // Synchronous locks prevent duplicate operations before React rerenders.
   const validationLockRef = useRef(false);
   const generationLockRef = useRef(false);
 
@@ -356,8 +463,6 @@ export default function GeneratedCodePreview({
   ) {
     const externalSignal = options.signal;
 
-    // Prevent concurrent validations.
-    // Allow validation initiated by the active AI generation.
     if (
       validationLockRef.current ||
       (generationLockRef.current && !externalSignal)
@@ -380,7 +485,6 @@ export default function GeneratedCodePreview({
       return false;
     }
 
-    // Acquire the lock synchronously before any asynchronous work.
     validationLockRef.current = true;
 
     if (controller) {
@@ -468,7 +572,6 @@ export default function GeneratedCodePreview({
         throw new Error("Babel did not produce compiled code.");
       }
 
-      // Replace the old preview only after successful validation and compilation.
       setPreviewDocument(
         createSandboxDocument(result.code)
       );
@@ -502,7 +605,6 @@ export default function GeneratedCodePreview({
         }
       }
 
-      // Release the synchronous lock regardless of success or failure.
       validationLockRef.current = false;
 
       if (isMountedRef.current) {
@@ -521,7 +623,6 @@ export default function GeneratedCodePreview({
       return;
     }
 
-    // Acquire the generation lock synchronously.
     generationLockRef.current = true;
 
     const previousSource = source;
@@ -747,8 +848,7 @@ export default function GeneratedCodePreview({
       );
 
       setStatus("AI generation failed");
-        } finally {
-      // Restore the original editor content on every cancellation path.
+    } finally {
       if (
         controller.signal.aborted &&
         isMountedRef.current
