@@ -119,7 +119,33 @@ function createSandboxDocument(compiledCode) {
 
   const compiledCode = ${safeCode};
   const root = document.getElementById("preview-root");
+  // Intercept all preview form submissions before browser navigation.
+root.addEventListener(
+  "submit",
+  function (event) {
+    const form = event.target;
 
+    if (!(form instanceof HTMLFormElement)) {
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    let feedback = form.querySelector("[data-preview-feedback]");
+
+    if (!feedback) {
+      feedback = document.createElement("p");
+      feedback.setAttribute("data-preview-feedback", "");
+      feedback.setAttribute("role", "status");
+      form.appendChild(feedback);
+    }
+
+    feedback.textContent =
+      "Form submitted successfully in preview. No data was sent.";
+  },
+  true
+);
   const React = {
     Fragment: Symbol("Fragment"),
 
@@ -335,6 +361,25 @@ function createSandboxDocument(compiledCode) {
 
     renderNode(props.children, element);
 
+    // Handle form submission locally inside the isolated preview.
+    if (node.type === "form") {
+      element.addEventListener("submit", function (event) {
+        event.preventDefault();
+
+        let feedback = element.querySelector("[data-preview-feedback]");
+
+        if (!feedback) {
+          feedback = document.createElement("p");
+          feedback.setAttribute("data-preview-feedback", "");
+          feedback.setAttribute("role", "status");
+          element.appendChild(feedback);
+        }
+
+        feedback.textContent =
+          "Form submitted successfully in preview. No data was sent.";
+      });
+    }
+    
     // Apply select values after option elements have been rendered.
     if (node.type === "select") {
       const selectedValue =
