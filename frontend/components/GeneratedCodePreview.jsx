@@ -479,6 +479,12 @@ export default function GeneratedCodePreview({
 }) {
   const [source, setSource] = useState(initialSource);
   const [previewDocument, setPreviewDocument] = useState("");
+  const [compiledSource, setCompiledSource] = useState("");
+  const [previewRefreshFailed, setPreviewRefreshFailed] = useState(false);
+
+  const isPreviewOutdated =
+    Boolean(previewDocument) && source !== compiledSource;
+
   const [error, setError] = useState("");
   const [status, setStatus] = useState("Not compiled");
   const [isValidating, setIsValidating] = useState(false);
@@ -621,6 +627,9 @@ export default function GeneratedCodePreview({
         createSandboxDocument(result.code)
       );
 
+      setCompiledSource(sourceToCompile);
+      setPreviewRefreshFailed(false);
+
       setStatus(
         "Backend validation successful. Compilation successful."
       );
@@ -639,6 +648,10 @@ export default function GeneratedCodePreview({
         compileError.message ||
           "Generated code validation or compilation failed."
       );
+
+      if (!externalSignal) {
+        setPreviewRefreshFailed(true);
+      }
 
       setStatus("Validation / compilation failed");
 
@@ -959,7 +972,17 @@ export default function GeneratedCodePreview({
 
       <textarea
         value={source}
-        onChange={(event) => setSource(event.target.value)}
+        onChange={(event) => {
+          const nextSource = event.target.value;
+          setSource(nextSource);
+          setError("");
+          setPreviewRefreshFailed(false);
+          setStatus(
+            previewDocument
+              ? "Changes pending. Validate, compile and preview to refresh."
+              : "Source edited. Validate and compile to display the preview."
+          );
+        }}
         spellCheck={false}
         aria-label="Generated JSX source"
         disabled={isGenerating || isValidating}
@@ -1052,6 +1075,29 @@ export default function GeneratedCodePreview({
       <p role="status" aria-live="polite">
         {status}
       </p>
+
+      {previewRefreshFailed ? (
+        <p
+          role="alert"
+          style={{ color: "#b91c1c", fontWeight: 600 }}
+        >
+          Preview refresh failed. The previous successful preview is still displayed.
+        </p>
+      ) : isPreviewOutdated ? (
+        <p
+          role="status"
+          style={{ color: "#b45309", fontWeight: 600 }}
+        >
+          Preview update pending. Compile the latest JSX to refresh the preview.
+        </p>
+      ) : previewDocument ? (
+        <p
+          role="status"
+          style={{ color: "#15803d", fontWeight: 600 }}
+        >
+          Preview up to date.
+        </p>
+      ) : null}
 
       {error && (
         <pre
