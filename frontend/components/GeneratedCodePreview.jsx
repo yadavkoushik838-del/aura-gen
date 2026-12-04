@@ -1,4 +1,4 @@
-
+﻿
 "use client";
 
 import { useEffect, useRef, useState } from "react";
@@ -997,6 +997,18 @@ export default function GeneratedCodePreview({
           resize: "vertical",
         }}
       />
+
+      <p
+        aria-live="polite"
+        style={{
+          marginTop: "6px",
+          fontSize: "12px",
+          color: "#6b7280",
+          textAlign: "right",
+        }}
+      >
+        {source.length.toLocaleString()} characters
+      </p>
 
       <div
         style={{
