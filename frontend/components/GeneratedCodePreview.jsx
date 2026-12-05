@@ -1,4 +1,4 @@
-﻿
+
 "use client";
 
 import { useEffect, useRef, useState } from "react";
@@ -1008,6 +1008,7 @@ export default function GeneratedCodePreview({
         }}
       >
         {source.length.toLocaleString()} characters
+        {source.split(/\r?\n/).length.toLocaleString()} lines
       </p>
 
       <div
