@@ -1007,8 +1007,10 @@ export default function GeneratedCodePreview({
           textAlign: "right",
         }}
       >
-        {source.length.toLocaleString()} characters
-        {source.split(/\r?\n/).length.toLocaleString()} lines
+        {source.length.toLocaleString()} / 20,000 characters
+        · {Math.max(0, 20000 - source.length).toLocaleString()} remaining
+        · {source.split(/\r?\n/).length.toLocaleString()} lines
+        {source.length >= 20000 ? " · Character limit reached" : ""}
       </p>
 
       <div
