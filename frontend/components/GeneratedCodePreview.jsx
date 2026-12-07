@@ -998,7 +998,7 @@ export default function GeneratedCodePreview({
         }}
       />
 
-      <p
+      <p role="status"
         aria-live="polite"
         style={{
           marginTop: "6px",
