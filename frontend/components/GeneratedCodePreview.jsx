@@ -998,7 +998,7 @@ export default function GeneratedCodePreview({
         }}
       />
 
-      <p role="status"
+      <p role="status" title="JSX source size: characters used, remaining characters, and line count."
         aria-live="polite"
         style={{
           marginTop: "6px",
