@@ -1,136 +1,183 @@
-# AuraGen — Adaptive Experience Intelligence
+# AuraGen — AI-Powered Adaptive User Experience and Cognitive Load Optimization Platform
 
-AuraGen is a full-stack prototype that detects interaction-friction signals and changes a complex financial application form into a guided wizard. It is designed for a final-year engineering demonstration and as a foundation for a future SaaS product.
+AuraGen is a full-stack final-year B.Tech engineering project that monitors real-time user interaction signals, calculates an explainable interaction-friction score, adapts a financial application form into a guided multi-step wizard using local AI (`llama3.2:3b` via Ollama) with deterministic fallback, validates and previews AI-generated React JSX inside a restricted sandbox, and provides a secured Admin Dashboard backed by MongoDB.
 
-## What is included
-- Next.js 14 + React dashboard with responsive metric cards and an adaptive wizard.
-- Node.js + Express + Socket.IO backend for real-time interaction telemetry.
-- Transparent heuristic friction score (0–100), with capped contributions for hesitations, rapid/repeated clicks and validation errors.
-- Local Ollama integration (`llama3.2:3b` by default) to generate concise interface copy.
-- Safe simulated fallback if Ollama is offline, times out, or returns invalid output.
-- Strict UI configuration boundary: the model may improve copy, but cannot execute code, add arbitrary fields, or change the approved field schema.
-- Form values remain in browser state. Only interaction counters and a completed-field count are sent to the backend; raw field values are not sent to Ollama.
-- Health/readiness endpoints, environment examples, Dockerfiles, Compose file, and backend unit tests.
+> **Measurement Disclaimer:** AuraGen's friction score (`0–100`) is a transparent, rule-based interaction-friction heuristic computed from bounded behavioral signals. It is **not** a clinically validated or medically proven measurement of cognitive load, attention, frustration, or psychological state.
 
-> **Measurement note:** the score is a heuristic estimate of interaction friction. It is not a clinically validated measure of cognitive load, attention, frustration, or a user's mental state.
+---
 
-## Requirements
-- Node.js 20.9+ (Node 22 recommended)
-- npm
-- Ollama (optional, for local LLM adaptation)
-- VS Code recommended
+## Key Features
 
-## Run locally (recommended)
+* **Real-Time Interaction Telemetry (`useTelemetry` + Socket.IO):** Captures hesitation pauses (`>4.5s`), pointer movement bursts (`>=120px`), repeated clicks (`<600ms`), rage clicks (`>=4` clicks in `1.8s`), and validation errors without collecting pointer coordinates or form values.
+* **Explainable Friction Engine (`cognitiveEngine.js`):** Computes a weighted `0–100` friction score with capped per-metric contributions, severity tiers (`Low`, `Moderate`, `High`, `Critical`), evidence levels, and actionable UX recommendations.
+* **Automatic & Manual UI Adaptation:** Automatically switches the standard financial form (`FinancialForm`) into a guided 3-step wizard (`AdaptiveWizard`) at `score >= 60` (with 8s cooldown and duplicate-trigger protection), or on manual user request (5s cooldown), preserving entered browser form state.
+* **Local Ollama AI + Deterministic Fallback:** Generates simplified wizard copy (`aiAgent.js`) and streams React JSX components (`generatedCodeGenerator.js`) using Ollama (`llama3.2:3b`) with LRU caching (`aiGenerationCache.js`) and deterministic fallback (`simulatedAgent.js`).
+* **AST Security Validator & Sandboxed JSX Preview:** Backend validates generated JSX with `@babel/parser` and `@babel/traverse` (`generatedCodeValidator.js`) before the frontend lazy-loads `@babel/standalone` and renders output inside `<iframe sandbox="allow-scripts">` with strict Content Security Policy headers.
+* **MongoDB Persistence:** Stores submitted applications (`applications`), hashed admin sessions (`admin_sessions`), anonymized telemetry sessions (`telemetry_sessions`), and adaptation events (`adaptation_events`).
+* **Protected Admin Console (`/admin`):** Cookie-authenticated (`scrypt` + SHA-256 session tokens + origin allowlisting) management console with paginated application records and MongoDB-aggregated interaction & adaptation analytics.
 
-### 1. Start Ollama (optional but recommended)
-Install Ollama, then run:
+---
 
-```bash
+## Technology Stack
+
+| Layer | Technologies |
+|---|---|
+| **Frontend** | Next.js `15.5.29` (App Router), React `19.3.1`, Framer Motion `14.14.0`, Socket.IO Client `4.8.1`, `@babel/standalone` `8.1.2` (lazy-loaded) |
+| **Backend** | Node.js (ESM), Express `4.21.2`, Socket.IO `4.8.1`, `@babel/parser` & `@babel/traverse` `8.1.2`, Helmet `8.3.0`, `express-rate-limit` `8.7.2`, Pino `10.4.0` |
+| **Database** | MongoDB (`mongodb` native driver `7.8.0`) |
+| **Local AI** | Ollama (`/api/generate`, default model `llama3.2:3b`) + deterministic simulated fallback |
+| **Testing** | Backend: `node --test` (`154` tests) · Frontend: `node --test` + Vitest `5.1.2` + React Testing Library `16.3.3` + `jsdom` (`25` tests) |
+| **Containers** | Dockerfiles (`node:22-alpine`) + `docker-compose.yml` |
+
+---
+
+## System Architecture
+
+```text
+Browser (Next.js 15 / React 19)
+ ├── / (app/page.jsx)
+ │    ├── FinancialForm.jsx (Standard 2-step form + inline validation)
+ │    ├── AdaptiveWizard.jsx (Guided 3-step wizard + preserved form state)
+ │    ├── useTelemetry.js (Local coordinate tracking -> sanitized event counts)
+ │    └── GeneratedCodePreview.jsx (Lazy-loaded @babel/standalone + sandboxed iframe)
+ └── /admin (app/admin/page.jsx)
+      └── Admin Console (Paginated applications + aggregated interaction analytics)
+          │
+          ▼  HTTP REST + Socket.IO (Origin Policy + Helmet + Rate Limiters)
+Node.js / Express Backend (backend/src/server.js)
+ ├── Cognitive Engine (cognitiveEngine.js)
+ ├── AI Adaptation & Caching (aiAgent.js, simulatedAgent.js, aiGenerationCache.js)
+ ├── JSX Streamer & AST Validator (generatedCodeGenerator.js, generatedCodeValidator.js)
+ ├── Telemetry Persistence (telemetryPersistence.js)
+ ├── Admin Auth, Sessions & Analytics (adminAuth.js, adminSessions.js, adminRoutes.js, adminAnalytics.js)
+ └── MongoDB Driver (database.js -> applications, admin_sessions, telemetry_sessions, adaptation_events)
+```
+
+---
+
+## Prerequisites
+
+* **Node.js** `20.9+` (`v22.22.2` verified) and **npm**
+* **MongoDB** (MongoDB Atlas or local MongoDB instance)
+* **Ollama** (optional for live local LLM inference; safe fallback works offline)
+* **Docker Desktop / Docker Engine** (optional, for containerized deployment)
+
+---
+
+## Local Development Setup
+
+### 1. Start Ollama (Optional for Local LLM)
+```powershell
 ollama pull llama3.2:3b
 ollama serve
 ```
+*(If Ollama runs as a Windows background service, `ollama list` confirms the model is available. To run without Ollama, set `AI_PROVIDER=simulated` in `backend/.env`.)*
 
-If Ollama is already running as a Windows background service, you may not need `ollama serve`. Confirm the model exists with `ollama list`.
-
-### 2. Configure and start the backend
-Open a VS Code terminal:
-
+### 2. Configure and Start the Backend
 ```powershell
-cd AuraGen\backend
+cd backend
 Copy-Item .env.example .env
 npm install
+# Generate an admin scrypt password hash and set ADMIN_USERNAME, ADMIN_PASSWORD_HASH, and MONGODB_URI in backend/.env
+node generate-admin-hash.mjs
 npm run dev
 ```
+Backend defaults to `http://localhost:4000`.
 
-Backend endpoints:
-- http://localhost:4000/health
-- http://localhost:4000/ready
-- `POST http://localhost:4000/api/applications` — validates a demo application and returns a submission receipt without persisting applicant details.
-
-### 3. Configure and start the frontend
-Open a second VS Code terminal:
-
+### 3. Configure and Start the Frontend
+Open a second terminal:
 ```powershell
-cd AuraGen\frontend
+cd frontend
 Copy-Item .env.local.example .env.local
 npm install
 npm run dev
 ```
+Open `http://localhost:3000` for the adaptive workspace and `http://localhost:3000/admin` for the Admin Console.
 
-Open http://localhost:3000.
+---
 
-### 4. Demonstrate the application
-1. Enter sample details in the financial form.
-2. Click **Simulate confusion**.
-3. Observe the interaction-friction score and adaptive wizard.
-4. Use Back, Continue, and Return to full form. Entered values are retained in the current browser session.
-5. On the final review step, click **Finish review**. The backend validates the four demo fields and returns a confirmation ID. The prototype does not save applicant data to a database.
-5. The adaptation status indicates whether local Ollama generated the copy or the safe fallback was used.
-6. Use **Reset demo** to clear browser state and server-side counters.
+## API & Socket.IO Reference
 
-To verify genuine local LLM use, inspect the adaptation source in the dashboard. `Generated by local Ollama` means an Ollama response was parsed and accepted. `Safe fallback mode` means inference failed or was not enabled.
+### HTTP Endpoints
+* `GET /health` — Service, environment, and AI provider/model status.
+* `GET /ready` — Dependency readiness check (`database` ping + `ai` `/api/tags` check; `200` or `503`).
+* `POST /api/applications` — Validates the 4 application fields (`fullName`, `email`, `employment`, `annualIncome`) and stores the record in MongoDB (`30` req / 15 min).
+* `POST /api/generated-code/validate` — Performs Babel AST security validation on JSX source (`20` req / 15 min).
+* `POST /api/generated-code/stream` — Streams Ollama-generated JSX tokens as NDJSON with abort support (`5` req / 15 min).
+* `POST /api/admin/login` — Authenticates admin credentials (`scrypt`), creates a MongoDB session, and sets an `HttpOnly` cookie (`5` req / 15 min, requires trusted `Origin`).
+* `GET /api/admin/me` — Returns current authenticated admin session details.
+* `POST /api/admin/logout` — Revokes the session in MongoDB and clears the session cookie.
+* `GET /api/admin/applications?page=1&limit=20` — Returns paginated submitted applications (authenticated admins only).
+* `GET /api/admin/analytics` — Returns aggregated, anonymized application, telemetry session, and adaptation analytics (authenticated admins only).
 
-## Environment configuration
+### Socket.IO Events
+* **Client → Server:** `ui-context`, `telemetry` (capped at 120 events/min/socket), `request-adaptation` (5s cooldown), `reset-session`.
+* **Server → Client:** `connection-status`, `load-score`, `adapt-ui`.
 
-Backend `.env`:
+---
 
+## Environment Variables
+
+### Backend (`backend/.env`)
 | Variable | Default | Purpose |
 |---|---|---|
+| `NODE_ENV` | `development` | `development`, `test`, or `production` |
 | `PORT` | `4000` | HTTP and Socket.IO port |
-| `CLIENT_ORIGIN` | `http://localhost:3000` | Allowed frontend origin(s), comma-separated |
+| `CLIENT_ORIGIN` | `http://localhost:3000` | Comma-separated allowed origins (HTTPS required when `NODE_ENV=production`) |
+| `MONGODB_URI` | *(required in prod)* | MongoDB connection URI (`mongodb://` or `mongodb+srv://`) |
+| `ADMIN_USERNAME` | *(required in prod)* | Admin login username (min 3 chars) |
+| `ADMIN_PASSWORD_HASH` | *(required in prod)* | `scrypt$<salt>$<hash>` generated via `node generate-admin-hash.mjs` |
 | `AI_PROVIDER` | `ollama` | `ollama` or `simulated` |
 | `OLLAMA_URL` | `http://127.0.0.1:11434/api/generate` | Ollama generate endpoint |
-| `OLLAMA_MODEL` | `llama3.2:3b` | Installed local model |
-| `AI_TIMEOUT_MS` | `12000` | Inference timeout |
+| `OLLAMA_MODEL` | `llama3.2:3b` | Ollama model tag |
+| `AI_TIMEOUT_MS` | `30000` | Wizard adaptation timeout (`1000–120000` ms) |
+| `GENERATED_CODE_TIMEOUT_MS` | `90000` | JSX streaming timeout in ms |
+| `LOG_LEVEL` | `info` | Pino log level (`fatal`..`silent`) |
+| `DNS_SERVERS` | *(optional)* | Comma-separated DNS IPs for MongoDB Atlas SRV lookup |
 
-Set `AI_PROVIDER=simulated` to disable Ollama. The app automatically falls back to deterministic copy if Ollama is unreachable.
+### Frontend (`frontend/.env.local`)
+| Variable | Default | Purpose |
+|---|---|---|
+| `NEXT_PUBLIC_API_URL` | `http://localhost:4000` | Backend REST API base URL |
+| `NEXT_PUBLIC_SOCKET_URL` | `http://localhost:4000` | Backend Socket.IO server URL |
 
-## Tests
+---
+
+## Testing & Production Builds
 
 ```powershell
-cd AuraGen\backend
+# Backend unit & integration tests (154 passing tests)
+cd backend
 npm test
+
+# Frontend validation + component/hook tests (25 passing tests)
+cd ..\frontend
+npm test
+
+# Frontend production build
+npm run build
 ```
 
-## Docker
+---
 
-```bash
-docker compose up --build
+## Docker Deployment
+
+`docker-compose.yml` configures both `backend` (with `/health` check) and `frontend` (passing `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_SOCKET_URL` as Docker build arguments).
+
+* Store secrets (`MONGODB_URI`, `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`) in `backend/.env` (never commit `.env` files).
+* Because `backend/src/config/environment.js` enforces HTTPS `CLIENT_ORIGIN` when `NODE_ENV=production`, either place a TLS reverse proxy in front of the containers and set `CLIENT_ORIGIN=https://your-domain`, or set `NODE_ENV=development` and `CLIENT_ORIGIN=http://localhost:3000` for local HTTP testing:
+
+```powershell
+docker compose --env-file ./backend/.env up --build
 ```
 
-The backend container uses `host.docker.internal` to reach Ollama on the host. On systems where this hostname is unavailable, adjust `OLLAMA_URL`. The frontend browser connects to `localhost:4000`, so this Compose configuration is for local demonstration, not direct cloud production deployment.
+---
 
-## Architecture
+## Implementation & Verification Scope
 
-```text
-Browser (Next.js)
-  ├─ React form + adaptive wizard
-  ├─ Interaction telemetry hook
-  └─ Socket.IO client
-          |
-          v
-Node.js / Express / Socket.IO
-  ├─ Input allowlisting and metric counters
-  ├─ Friction scoring engine
-  └─ Adaptation service
-          ├─ Ollama local inference (JSON copy/config)
-          └─ Deterministic safe fallback
-```
-
-## Security and privacy boundaries
-- The browser sends interaction counters and a completed-field count, not raw form values.
-- Do not add passwords, government identifiers, bank account numbers, or other sensitive fields without a separate privacy/security review.
-- AI output is untrusted. The backend constrains copy length and returns the canonical approved field/step structure.
-- The frontend renders only known React components and known field types; it never evaluates generated JavaScript or HTML.
-- The current prototype has no user accounts, persistent database, tenant isolation, audit log, or production-grade rate limiting. Do not expose it publicly as-is.
-- Before production, add authentication/authorization, per-user and per-IP rate limits, durable storage with retention controls, observability, secrets management, automated security testing, and deployment-specific CORS/socket policies.
-
-## Azure-ready next steps
-The code is containerized and configuration-driven. A production Azure deployment should add Azure Container Apps, Azure Container Registry, managed PostgreSQL, Key Vault, Application Insights, identity integration, CI/CD, private networking, and a managed or separately hosted inference endpoint. These services are recommendations; they are not provisioned by this ZIP.
-
-## Known limitations
-- Friction score weights are illustrative and should be calibrated with usability research.
-- Browser movement and click signals are imperfect proxies and may produce false positives.
-- The wizard is a controlled demo for the included financial form, not a general-purpose website auto-redesign engine.
-- Session metrics are in memory and reset when a socket disconnects or backend restarts.
-- No production SLA, load test, accessibility audit, or cloud deployment is claimed.
+* **Verified in this repository:** Backend unit/integration suite (`154/154`), frontend validation and Vitest component/hook suite (`25/25`), and Next.js production build (`next build`).
+* **Verified live integration:** Full-stack verification against live MongoDB Atlas and local Ollama (`llama3.2:3b`) confirmed `/ready` (`200`), anonymized `telemetry_sessions` and `adaptation_events` persistence, admin authentication and `GET /api/admin/analytics` aggregations, live AI wizard/JSX adaptation, and sandboxed preview validation.
+* **Architecture note:** The main adaptive workflow renders `AdaptiveWizard` from AI-generated JSON copy, while `GeneratedCodePreview` is an independent developer sandbox demonstrating live Ollama JSX streaming, AST validation, and iframe isolation.
+* **Remaining environment & future scope:**
+  * Docker Compose container build and `docker compose config` validation (requires Docker installed on the host).
+  * Automated browser E2E test suite (e.g., Playwright) remains a recommended future enhancement.
