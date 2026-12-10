@@ -12,7 +12,24 @@ const OLLAMA_URL =
 
 const OLLAMA_MODEL = process.env.OLLAMA_MODEL || "llama3.2:3b";
 
-const AI_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS || 12000);
+const DEFAULT_AI_TIMEOUT_MS = 30000;
+const MIN_AI_TIMEOUT_MS = 1000;
+const MAX_AI_TIMEOUT_MS = 120000;
+
+function resolveAITimeoutMs(overrideMs) {
+  const candidate = Number(
+    overrideMs ?? process.env.AI_TIMEOUT_MS ?? DEFAULT_AI_TIMEOUT_MS
+  );
+
+  if (!Number.isFinite(candidate)) {
+    return DEFAULT_AI_TIMEOUT_MS;
+  }
+
+  return Math.max(
+    MIN_AI_TIMEOUT_MS,
+    Math.min(MAX_AI_TIMEOUT_MS, Math.floor(candidate))
+  );
+}
 
 const ALLOWED_METRICS = [
   "hesitations",
@@ -268,7 +285,8 @@ function safeConfig(candidate, metrics, uiContext = {}) {
 // Only sanitized UI metadata is passed into the AI prompt.
 export async function generateAdaptiveUIWithAI(
   metrics = {},
-  formData = {}
+  formData = {},
+  options = {}
 ) {
   const safeMetrics = sanitizeMetrics(metrics);
   const safeContext = getSafeUIContext(formData);
@@ -277,7 +295,7 @@ export async function generateAdaptiveUIWithAI(
     process.env.AI_PROVIDER || "ollama"
   ).toLowerCase();
 
-    if (provider !== "ollama") {
+  if (provider !== "ollama") {
     return {
       ...generateAdaptiveUI(safeMetrics, safeContext),
       generatedBy: "simulated",
@@ -299,12 +317,24 @@ export async function generateAdaptiveUIWithAI(
     return cachedResult;
   }
 
-  const controller = new AbortController();
+  if (options.signal?.aborted) {
+    return {
+      ...generateAdaptiveUI(safeMetrics, safeContext),
+      generatedBy: "simulated-fallback",
+    };
+  }
+
+  const timeoutMs = resolveAITimeoutMs(options.timeoutMs);
+  const timeoutController = new AbortController();
 
   const timeout = setTimeout(
-    () => controller.abort(),
-    AI_TIMEOUT_MS
+    () => timeoutController.abort(),
+    timeoutMs
   );
+
+  const requestSignal = options.signal
+    ? AbortSignal.any([options.signal, timeoutController.signal])
+    : timeoutController.signal;
 
   try {
     const prompt = buildAdaptivePrompt(
@@ -324,12 +354,13 @@ export async function generateAdaptiveUIWithAI(
         prompt,
         stream: false,
         format: "json",
+        keep_alive: "10m",
         options: {
           temperature: 0.2,
         },
       }),
 
-      signal: controller.signal,
+      signal: requestSignal,
     });
 
     if (!response.ok) {
@@ -395,7 +426,7 @@ export async function checkAIServiceHealth() {
 
   const timeout = setTimeout(
     () => controller.abort(),
-    AI_TIMEOUT_MS
+    resolveAITimeoutMs()
   );
 
   try {

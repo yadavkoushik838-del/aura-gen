@@ -15,6 +15,7 @@ const ALLOWED_EVENTS = new Set([
   "ADMIN_LOGOUT",
   "ADMIN_SESSION_REJECTED",
   "ADMIN_APPLICATIONS_ACCESSED",
+  "ADMIN_ANALYTICS_ACCESSED",
 ]);
 
 export function logAuditEvent(logger, event, details = {}) {

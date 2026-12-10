@@ -599,3 +599,87 @@ test("generation cache reuses an identical successful Ollama response", async ()
     restoreEnvironment();
   }
 });
+
+test("Ollama requests include keep_alive 10m and handle cold-start latency within timeout", async () => {
+  process.env.AI_PROVIDER = "ollama";
+
+  let capturedBody = null;
+
+  globalThis.fetch = async (_url, options) => {
+    capturedBody = JSON.parse(options.body);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    return {
+      ok: true,
+      json: async () => ({
+        response: JSON.stringify(createValidAIResponse()),
+      }),
+    };
+  };
+
+  try {
+    const result = await generateAdaptiveUIWithAI(
+      { hesitations: 3 },
+      { completedFieldCount: 1 },
+      { timeoutMs: 2000 }
+    );
+
+    assert.equal(capturedBody.keep_alive, "10m");
+    assert.equal(result.generatedBy, "ollama");
+  } finally {
+    restoreEnvironment();
+  }
+});
+
+test("Ollama cold-start timeout activates simulated fallback cleanly", async () => {
+  process.env.AI_PROVIDER = "ollama";
+
+  globalThis.fetch = (_url, options) =>
+    new Promise((_resolve, reject) => {
+      options.signal.addEventListener("abort", () => {
+        const err = new Error("This operation was aborted");
+        err.name = "AbortError";
+        reject(err);
+      });
+    });
+
+  try {
+    const result = await generateAdaptiveUIWithAI(
+      { hesitations: 2 },
+      { completedFieldCount: 2 },
+      { timeoutMs: 1000 }
+    );
+
+    assert.equal(result.generatedBy, "simulated-fallback");
+    assert.equal(result.mode, "wizard");
+    assert.equal(result.preservedFieldCount, 2);
+  } finally {
+    restoreEnvironment();
+  }
+});
+
+test("external AbortSignal cancels Ollama adaptation immediately and returns fallback", async () => {
+  process.env.AI_PROVIDER = "ollama";
+
+  let fetchCalled = false;
+  globalThis.fetch = async () => {
+    fetchCalled = true;
+    throw new Error("Should not call fetch when already aborted");
+  };
+
+  const controller = new AbortController();
+  controller.abort();
+
+  try {
+    const result = await generateAdaptiveUIWithAI(
+      { rageClicks: 2 },
+      { completedFieldCount: 1 },
+      { signal: controller.signal }
+    );
+
+    assert.equal(fetchCalled, false);
+    assert.equal(result.generatedBy, "simulated-fallback");
+  } finally {
+    restoreEnvironment();
+  }
+});

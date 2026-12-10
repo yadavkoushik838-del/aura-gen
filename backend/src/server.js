@@ -48,8 +48,16 @@ import {
   connectDatabase,
   getDatabase,
   getApplicationsCollection,
+  isDatabaseConnected,
+  isDatabaseUnavailableError,
   closeDatabase,
 } from "./database.js";
+
+import {
+  upsertTelemetrySession,
+  markTelemetrySessionEnded,
+  recordAdaptationEvent,
+} from "./telemetryPersistence.js";
 
 // ==========================================
 // STRUCTURED LOGGER
@@ -365,6 +373,21 @@ app.post("/api/applications", async (req, res, next) => {
       });
     }
 
+    if (!isDatabaseConnected()) {
+      logger.warn(
+        { requestId: req.id || null },
+        "Application submission rejected: database unavailable"
+      );
+
+      return res.status(503).json({
+        status: "error",
+        code: "DATABASE_UNAVAILABLE",
+        message:
+          "Database service is currently unavailable. Please try again later.",
+        requestId: req.id || null,
+      });
+    }
+
     const applicationId = `AG-${randomUUID()
       .slice(0, 8)
       .toUpperCase()}`;
@@ -416,6 +439,24 @@ app.post("/api/applications", async (req, res, next) => {
       requestId: req.id || null,
     });
   } catch (error) {
+    if (isDatabaseUnavailableError(error)) {
+      logger.warn(
+        {
+          requestId: req.id || null,
+          errorCode: error?.code || "DATABASE_UNAVAILABLE",
+        },
+        "Application submission failed: database unavailable"
+      );
+
+      return res.status(503).json({
+        status: "error",
+        code: "DATABASE_UNAVAILABLE",
+        message:
+          "Database service is currently unavailable. Please try again later.",
+        requestId: req.id || null,
+      });
+    }
+
     next(error);
   }
 });
@@ -460,6 +501,36 @@ io.on("connection", (socket) => {
 
   let eventWindowStarted = Date.now();
   let eventCount = 0;
+
+  let telemetrySessionId = randomUUID();
+  let telemetryEventCount = 0;
+  let peakScore = 0;
+  let adaptationCount = 0;
+  let automaticAdaptationCount = 0;
+  let manualAdaptationCount = 0;
+  let adaptationSequence = 0;
+  let sessionPersisted = false;
+
+  const persistSessionSnapshot = (analysis) => {
+    sessionPersisted = true;
+
+    void upsertTelemetrySession(
+      {
+        sessionId: telemetrySessionId,
+        currentScore: analysis.score,
+        peakScore,
+        severity: analysis.severity,
+        evidenceLevel: analysis.evidenceLevel,
+        metrics,
+        uiContext,
+        telemetryEventCount,
+        adaptationCount,
+        automaticAdaptationCount,
+        manualAdaptationCount,
+      },
+      { logger }
+    );
+  };
 
   logAuditEvent(logger, "CLIENT_CONNECTED", {
     socketId: socket.id,
@@ -540,6 +611,10 @@ io.on("connection", (socket) => {
     const analysis = analyzeInteractionFriction(metrics);
     const { score } = analysis;
 
+    telemetryEventCount += 1;
+    peakScore = Math.max(peakScore, score);
+    persistSessionSnapshot(analysis);
+
     socket.emit("load-score", analysis);
 
     if (score < 60) {
@@ -610,6 +685,27 @@ io.on("connection", (socket) => {
             score,
           });
 
+          adaptationCount += 1;
+          automaticAdaptationCount += 1;
+          adaptationSequence += 1;
+
+          void recordAdaptationEvent(
+            {
+              eventId: `${telemetrySessionId}:${adaptationSequence}`,
+              sessionId: telemetrySessionId,
+              adaptationType: "automatic",
+              provider: uiConfig.generatedBy || "unknown",
+              status: "generated",
+              score,
+              severity: analysis.severity,
+              metrics,
+              uiContext,
+            },
+            { logger }
+          );
+
+          persistSessionSnapshot(analysis);
+
           logger.info(
             {
               provider:
@@ -634,6 +730,25 @@ io.on("connection", (socket) => {
           socketId: socket.id,
           adaptationType: "automatic",
         });
+
+        if (requestSessionVersion === sessionVersion) {
+          adaptationSequence += 1;
+
+          void recordAdaptationEvent(
+            {
+              eventId: `${telemetrySessionId}:${adaptationSequence}`,
+              sessionId: telemetrySessionId,
+              adaptationType: "automatic",
+              provider: "unknown",
+              status: "failed",
+              score,
+              severity: analysis.severity,
+              metrics,
+              uiContext,
+            },
+            { logger }
+          );
+        }
 
         logger.error(
           { socketId: socket.id },
@@ -698,6 +813,9 @@ io.on("connection", (socket) => {
       const analysis = analyzeInteractionFriction(metrics);
       const { score } = analysis;
 
+      peakScore = Math.max(peakScore, score);
+      persistSessionSnapshot(analysis);
+
       socket.emit("load-score", analysis);
 
       try {
@@ -726,6 +844,27 @@ io.on("connection", (socket) => {
             score,
           });
 
+          adaptationCount += 1;
+          manualAdaptationCount += 1;
+          adaptationSequence += 1;
+
+          void recordAdaptationEvent(
+            {
+              eventId: `${telemetrySessionId}:${adaptationSequence}`,
+              sessionId: telemetrySessionId,
+              adaptationType: "manual",
+              provider: uiConfig.generatedBy || "unknown",
+              status: "generated",
+              score,
+              severity: analysis.severity,
+              metrics,
+              uiContext,
+            },
+            { logger }
+          );
+
+          persistSessionSnapshot(analysis);
+
           logger.info(
             {
               provider:
@@ -751,6 +890,25 @@ io.on("connection", (socket) => {
           adaptationType: "manual",
         });
 
+        if (requestSessionVersion === sessionVersion) {
+          adaptationSequence += 1;
+
+          void recordAdaptationEvent(
+            {
+              eventId: `${telemetrySessionId}:${adaptationSequence}`,
+              sessionId: telemetrySessionId,
+              adaptationType: "manual",
+              provider: "unknown",
+              status: "failed",
+              score,
+              severity: analysis.severity,
+              metrics,
+              uiContext,
+            },
+            { logger }
+          );
+        }
+
         logger.error(
           { socketId: socket.id },
           "Manual adaptation failed"
@@ -766,6 +924,10 @@ io.on("connection", (socket) => {
   // ========================================
 
   socket.on("reset-session", () => {
+    if (sessionPersisted) {
+      void markTelemetrySessionEnded(telemetrySessionId, { logger });
+    }
+
     metrics = emptyMetrics();
 
     // Clear previous UI context as well as telemetry.
@@ -777,6 +939,15 @@ io.on("connection", (socket) => {
     automaticAdaptationTriggered = false;
 
     sessionVersion += 1;
+
+    telemetrySessionId = randomUUID();
+    telemetryEventCount = 0;
+    peakScore = 0;
+    adaptationCount = 0;
+    automaticAdaptationCount = 0;
+    manualAdaptationCount = 0;
+    adaptationSequence = 0;
+    sessionPersisted = false;
 
     const analysis = analyzeInteractionFriction(metrics);
 
@@ -793,6 +964,10 @@ io.on("connection", (socket) => {
   // ========================================
 
   socket.on("disconnect", (reason) => {
+    if (sessionPersisted) {
+      void markTelemetrySessionEnded(telemetrySessionId, { logger });
+    }
+
     logAuditEvent(logger, "CLIENT_DISCONNECTED", {
       socketId: socket.id,
     });

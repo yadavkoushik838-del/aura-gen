@@ -231,3 +231,62 @@ test("rejects generated source exceeding the size limit", () => {
     result.issues.some((issue) => issue.includes("maximum allowed size"))
   );
 });
+
+// ==========================================
+// JSX ELEMENT TAG ALLOWLIST PROTECTION
+// ==========================================
+
+test("accepts h5 and h6 headings alongside standard safe layout elements", () => {
+  const source = `
+    export default function Preview() {
+      return (
+        <section>
+          <header><h1>Title</h1></header>
+          <main>
+            <h5>Section Subheading</h5>
+            <h6>Footnote Heading</h6>
+          </main>
+          <footer><small>AuraGen</small></footer>
+        </section>
+      );
+    }
+  `;
+
+  const result = validateGeneratedCode(source);
+
+  assert.equal(result.valid, true);
+  assert.deepEqual(result.issues, []);
+});
+
+test("rejects prohibited intrinsic HTML and SVG tags", () => {
+  for (const tag of ["script", "iframe", "svg", "style", "a"]) {
+    const source = `
+      export default function Preview() {
+        return <${tag}>Blocked</${tag}>;
+      }
+    `;
+
+    const result = validateGeneratedCode(source);
+
+    assert.equal(result.valid, false, `Expected <${tag}> to be rejected`);
+    assert.ok(
+      result.issues.some((issue) => issue.includes(`<${tag}>`)),
+      `Expected issue mentioning <${tag}>`
+    );
+  }
+});
+
+test("rejects JSX member expression element syntax", () => {
+  const source = `
+    export default function Preview() {
+      return <Custom.Unsafe />;
+    }
+  `;
+
+  const result = validateGeneratedCode(source);
+
+  assert.equal(result.valid, false);
+  assert.ok(
+    result.issues.some((issue) => issue.includes("Unsupported JSX element syntax"))
+  );
+});

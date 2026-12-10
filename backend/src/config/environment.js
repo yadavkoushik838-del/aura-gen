@@ -4,7 +4,8 @@ const DEFAULTS = {
   port: 4000,
   aiProvider: "ollama",
   ollamaUrl: "http://127.0.0.1:11434/api/generate",
-  timeout: 12000,
+  ollamaModel: "llama3.2:3b",
+  timeout: 30000,
   logLevel: "info",
 };
 
@@ -18,6 +19,7 @@ export function validateEnvironment(env = process.env) {
   ).toLowerCase();
 
   const ollamaUrl = env.OLLAMA_URL || DEFAULTS.ollamaUrl;
+  const ollamaModel = env.OLLAMA_MODEL || DEFAULTS.ollamaModel;
   const timeout = Number(
     env.AI_TIMEOUT_MS || DEFAULTS.timeout
   );
@@ -162,6 +164,7 @@ export function validateEnvironment(env = process.env) {
     port,
     aiProvider,
     ollamaUrl,
+    ollamaModel,
     timeout,
     logLevel,
     configuredOrigins,

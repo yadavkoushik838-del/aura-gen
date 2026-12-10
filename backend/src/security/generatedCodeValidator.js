@@ -6,6 +6,41 @@ const MAX_SOURCE_LENGTH = 20_000;
 
 const ALLOWED_IMPORTS = new Set(["react"]);
 
+const ALLOWED_JSX_TAGS = new Set([
+  "div",
+  "span",
+  "p",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "section",
+  "article",
+  "header",
+  "main",
+  "footer",
+  "strong",
+  "em",
+  "small",
+  "ul",
+  "ol",
+  "li",
+  "button",
+  "label",
+  "input",
+  "select",
+  "option",
+  "textarea",
+  "form",
+  "fieldset",
+  "legend",
+  "img",
+  "hr",
+  "br",
+]);
+
 const BLOCKED_GLOBALS = new Set([
   "window",
   "document",
@@ -259,6 +294,28 @@ export function validateGeneratedCode(source) {
       addIssue(
         issues,
         "JSX spread attributes are not allowed."
+      );
+    },
+
+    JSXOpeningElement(path) {
+      const elementName = path.node.name;
+
+      if (elementName.type === "JSXIdentifier") {
+        const tag = elementName.name;
+
+        if (/^[a-z]/.test(tag) && !ALLOWED_JSX_TAGS.has(tag)) {
+          addIssue(
+            issues,
+            `JSX element "<${tag}>" is not allowed.`
+          );
+        }
+
+        return;
+      }
+
+      addIssue(
+        issues,
+        "Unsupported JSX element syntax."
       );
     },
   });

@@ -13,7 +13,12 @@ import {
 
 import {
   getApplicationsCollection,
+  getTelemetrySessionsCollection,
+  getAdaptationEventsCollection,
+  isDatabaseUnavailableError,
 } from "./database.js";
+
+import { getAdminAnalytics } from "./adminAnalytics.js";
 
 import { logAuditEvent } from "./auditLogger.js";
 
@@ -80,6 +85,34 @@ function clearSessionCookie(res, nodeEnv) {
   res.setHeader("Set-Cookie", parts.join("; "));
 }
 
+function handleDatabaseOrNext(
+  error,
+  res,
+  req,
+  next,
+  logger,
+  message = "Database service is currently unavailable. Please try again later."
+) {
+  if (isDatabaseUnavailableError(error)) {
+    logger?.warn(
+      {
+        requestId: req.id || null,
+        errorCode: error?.code || "DATABASE_UNAVAILABLE",
+      },
+      "Admin database request failed: database unavailable"
+    );
+
+    return res.status(503).json({
+      status: "error",
+      code: "DATABASE_UNAVAILABLE",
+      message,
+      requestId: req.id || null,
+    });
+  }
+
+  return next(error);
+}
+
 export function createAdminRouter({
   isAllowedOrigin,
   logger,
@@ -90,6 +123,9 @@ export function createAdminRouter({
   findSession = findAdminSession,
   revokeSession = revokeAdminSession,
   getApplications = getApplicationsCollection,
+  getTelemetrySessions = getTelemetrySessionsCollection,
+  getAdaptationEvents = getAdaptationEventsCollection,
+  fetchAnalytics = getAdminAnalytics,
 }) {
   const router = express.Router();
 
@@ -184,7 +220,7 @@ export function createAdminRouter({
         expiresAt: session.expiresAt.toISOString(),
       });
     } catch (error) {
-      next(error);
+      return handleDatabaseOrNext(error, res, req, next, logger);
     }
   });
 
@@ -207,7 +243,7 @@ export function createAdminRouter({
 
       next();
     } catch (error) {
-      next(error);
+      return handleDatabaseOrNext(error, res, req, next, logger);
     }
   }
 
@@ -240,9 +276,49 @@ export function createAdminRouter({
         message: "Administrator session ended.",
       });
     } catch (error) {
-      next(error);
+      clearSessionCookie(res, adminConfig.nodeEnv);
+      return handleDatabaseOrNext(error, res, req, next, logger);
     }
   });
+
+  // Return aggregated, anonymized analytics to authenticated admins only.
+  router.get(
+    "/analytics",
+    requireAdmin,
+    async (req, res) => {
+      try {
+        const analytics = await fetchAnalytics({
+          getApplications,
+          getTelemetrySessions,
+          getAdaptationEvents,
+        });
+
+        logAuditEvent(logger, "ADMIN_ANALYTICS_ACCESSED", {
+          resultCount: analytics?.overview?.totalAdaptationEvents ?? 0,
+        });
+
+        return res.json({
+          status: "success",
+          analytics,
+        });
+      } catch (error) {
+        logger?.error(
+          {
+            requestId: req.id || null,
+            errorCode: error?.code || "ADMIN_ANALYTICS_ERROR",
+          },
+          "Failed to load admin analytics"
+        );
+
+        return res.status(503).json({
+          status: "error",
+          code: "DATABASE_UNAVAILABLE",
+          message: "Analytics are temporarily unavailable.",
+          requestId: req.id || null,
+        });
+      }
+    }
+  );
 
   // Return paginated applicant records to authenticated admins only.
   router.get(
@@ -307,7 +383,7 @@ export function createAdminRouter({
           },
         });
       } catch (error) {
-        next(error);
+        return handleDatabaseOrNext(error, res, req, next, logger);
       }
     }
   );
