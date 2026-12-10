@@ -2,13 +2,15 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { validateApplicationFields } from "../lib/applicationValidation";
 
-function SafeField({ field, value, onChange }) {
+function SafeField({ field, value, error, onChange }) {
   const allowed = ["text", "email", "number", "select"];
 
   if (!field || !allowed.includes(field.type)) return null;
 
   const inputId = `adaptive-${field.name}`;
+  const errorId = `${inputId}-error`;
   const label = field.label || field.name;
 
   return (
@@ -20,6 +22,8 @@ function SafeField({ field, value, onChange }) {
           id={inputId}
           name={field.name}
           value={value ?? ""}
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? errorId : undefined}
           onChange={(event) =>
             onChange(field.name, event.target.value)
           }
@@ -38,13 +42,25 @@ function SafeField({ field, value, onChange }) {
           id={inputId}
           name={field.name}
           type={field.type}
+          min={field.type === "number" ? "0" : undefined}
+          max={field.type === "number" ? "999999999999" : undefined}
+          step={field.type === "number" ? "1" : undefined}
+          inputMode={field.type === "number" ? "numeric" : undefined}
           placeholder={field.placeholder || ""}
           value={value ?? ""}
           required={field.required !== false}
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? errorId : undefined}
           onChange={(event) =>
             onChange(field.name, event.target.value)
           }
         />
+      )}
+
+      {error && (
+        <span id={errorId} className="validation-error" role="alert">
+          {error}
+        </span>
       )}
     </label>
   );
@@ -54,6 +70,7 @@ export default function AdaptiveWizard({
   config,
   values,
   onChange,
+  onValidationError,
   onExit,
   onSubmit,
   onStepChange,
@@ -61,13 +78,17 @@ export default function AdaptiveWizard({
 }) {
   const [stepIndex, setStepIndex] = useState(0);
   const [validationMessage, setValidationMessage] = useState("");
+  const [fieldErrors, setFieldErrors] = useState({});
 
   const steps = Array.isArray(config?.steps) ? config.steps : [];
 
   useEffect(() => {
-    setStepIndex(0);
     setValidationMessage("");
-  }, [config]);
+    setFieldErrors({});
+    setStepIndex((current) =>
+      steps.length === 0 || current >= steps.length ? 0 : current
+    );
+  }, [config, steps.length]);
 
   const safeStepIndex = Math.min(
     stepIndex,
@@ -90,36 +111,53 @@ export default function AdaptiveWizard({
     }
   }, [step?.id, onStepChange]);
 
+  function handleFieldChange(name, value) {
+    if (fieldErrors[name]) {
+      setFieldErrors((current) => {
+        const next = { ...current };
+        delete next[name];
+        return next;
+      });
+    }
+
+    onChange(name, value);
+  }
+
   function handleContinue() {
     if (!step || submitting) return;
 
     setValidationMessage("");
 
-    const requiredFields = (step.fields || []).filter(
-      (field) =>
-        field &&
-        field.required !== false &&
-        typeof field.name === "string"
-    );
+    const requiredFieldNames = (step.fields || [])
+      .filter(
+        (field) =>
+          field &&
+          field.required !== false &&
+          typeof field.name === "string"
+      )
+      .map((field) => field.name);
 
-    const missingFields = requiredFields.filter(
-      (field) => !String(values?.[field.name] ?? "").trim()
-    );
+    if (requiredFieldNames.length > 0) {
+      const validation = validateApplicationFields(values, requiredFieldNames);
 
-    if (missingFields.length > 0) {
-      setValidationMessage(
-        `Please complete: ${missingFields
-          .map((field) => field.label || field.name)
-          .join(", ")}`
-      );
-      return;
+      if (!validation.valid) {
+        setFieldErrors(validation.errors);
+        setValidationMessage(
+          Object.values(validation.errors)[0] ||
+            "Please check the highlighted fields."
+        );
+        onValidationError?.(validation.errorCount);
+        return;
+      }
     }
 
+    setFieldErrors({});
     setStepIndex((current) => current + 1);
   }
 
   function handleBack() {
     setValidationMessage("");
+    setFieldErrors({});
     setStepIndex((current) => Math.max(0, current - 1));
   }
 
@@ -213,7 +251,8 @@ export default function AdaptiveWizard({
                   key={field?.name || index}
                   field={field}
                   value={values?.[field?.name]}
-                  onChange={onChange}
+                  error={fieldErrors[field?.name]}
+                  onChange={handleFieldChange}
                 />
               )
             )}

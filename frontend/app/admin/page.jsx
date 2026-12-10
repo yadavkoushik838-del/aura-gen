@@ -69,6 +69,8 @@ export default function AdminPage() {
   const [password, setPassword] = useState("");
 
   const [applications, setApplications] = useState([]);
+  const [analytics, setAnalytics] = useState(null);
+  const [analyticsError, setAnalyticsError] = useState("");
   const [pagination, setPagination] = useState({
     page: 1,
     limit: 20,
@@ -80,6 +82,25 @@ export default function AdminPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+
+  const loadAnalytics = useCallback(async () => {
+    setAnalyticsError("");
+
+    try {
+      const data = await apiRequest("/api/admin/analytics");
+      setAnalytics(data.analytics || null);
+    } catch (err) {
+      if (err.status === 401) {
+        setAuthenticated(false);
+        setApplications([]);
+        setAnalytics(null);
+      } else {
+        setAnalyticsError(
+          err.message || "Analytics are temporarily unavailable."
+        );
+      }
+    }
+  }, []);
 
   const loadApplications = useCallback(async (page = 1) => {
     setLoading(true);
@@ -103,6 +124,7 @@ export default function AdminPage() {
       if (err.status === 401) {
         setAuthenticated(false);
         setApplications([]);
+        setAnalytics(null);
         setError("Your administrator session has expired. Please log in again.");
       } else {
         setError(err.message || "Unable to load applications.");
@@ -120,14 +142,15 @@ export default function AdminPage() {
 
       setAuthenticated(true);
       setUsername(data.username || "admin");
-      await loadApplications(1);
+      await Promise.all([loadApplications(1), loadAnalytics()]);
     } catch {
       setAuthenticated(false);
       setApplications([]);
+      setAnalytics(null);
     } finally {
       setCheckingSession(false);
     }
-  }, [loadApplications]);
+  }, [loadApplications, loadAnalytics]);
 
   useEffect(() => {
     checkSession();
@@ -154,7 +177,7 @@ export default function AdminPage() {
       setPassword("");
       setSuccess("Administrator login successful.");
 
-      await loadApplications(1);
+      await Promise.all([loadApplications(1), loadAnalytics()]);
     } catch (err) {
       setError(err.message || "Login failed. Please check your credentials.");
     } finally {
@@ -174,6 +197,7 @@ export default function AdminPage() {
 
       setAuthenticated(false);
       setApplications([]);
+      setAnalytics(null);
       setPassword("");
       setSuccess("You have been securely logged out.");
     } catch (err) {
@@ -313,7 +337,12 @@ export default function AdminPage() {
           <button
             type="button"
             className="admin-refresh-button"
-            onClick={() => loadApplications(pagination.page)}
+            onClick={() =>
+              Promise.all([
+                loadApplications(pagination.page),
+                loadAnalytics(),
+              ])
+            }
             disabled={loading}
           >
             {loading ? "Refreshing..." : "↻ Refresh"}
@@ -335,22 +364,302 @@ export default function AdminPage() {
         <section className="admin-stats">
           <article className="admin-stat-card">
             <span>Total Applications</span>
-            <strong>{pagination.total}</strong>
+            <strong>
+              {analytics?.overview?.totalApplications ?? pagination.total}
+            </strong>
             <small>Records in the database</small>
           </article>
 
           <article className="admin-stat-card">
-            <span>Current Page</span>
-            <strong>{pagination.page}</strong>
-            <small>Of {pagination.totalPages} pages</small>
+            <span>Telemetry Sessions</span>
+            <strong>{analytics?.overview?.totalTelemetrySessions ?? 0}</strong>
+            <small>
+              {analytics?.overview?.totalTelemetryEvents ?? 0} interaction
+              events
+            </small>
           </article>
 
           <article className="admin-stat-card">
-            <span>Records Displayed</span>
-            <strong>{applications.length}</strong>
-            <small>On this page</small>
+            <span>Adaptation Events</span>
+            <strong>{analytics?.overview?.totalAdaptationEvents ?? 0}</strong>
+            <small>
+              {analytics?.adaptations?.automatic ?? 0} auto ·{" "}
+              {analytics?.adaptations?.manual ?? 0} manual
+            </small>
+          </article>
+
+          <article className="admin-stat-card">
+            <span>Average Friction Score</span>
+            <strong>
+              {analytics?.overview?.averageFrictionScore ?? 0}
+              <small style={{ display: "inline", fontSize: "16px" }}>
+                /100
+              </small>
+            </strong>
+            <small>Across recorded sessions</small>
+          </article>
+
+          <article className="admin-stat-card">
+            <span>Peak Friction Score</span>
+            <strong>
+              {analytics?.overview?.peakFrictionScore ?? 0}
+              <small style={{ display: "inline", fontSize: "16px" }}>
+                /100
+              </small>
+            </strong>
+            <small>
+              Avg peak {analytics?.overview?.averagePeakFrictionScore ?? 0}/100
+            </small>
+          </article>
+
+          <article className="admin-stat-card">
+            <span>Adaptation Success</span>
+            <strong>
+              {analytics?.overview?.totalAdaptationEvents > 0
+                ? `${Math.round(
+                    ((analytics?.adaptations?.successful ?? 0) /
+                      analytics.overview.totalAdaptationEvents) *
+                      100
+                  )}%`
+                : "—"}
+            </strong>
+            <small>
+              {analytics?.adaptations?.successful ?? 0} generated ·{" "}
+              {analytics?.adaptations?.failed ?? 0} failed
+            </small>
           </article>
         </section>
+
+        {analyticsError && (
+          <div className="admin-alert admin-alert-error" role="alert">
+            {analyticsError}
+          </div>
+        )}
+
+        <section className="admin-analytics-grid">
+          <article className="admin-analytics-card">
+            <h3>Adaptation Breakdown</h3>
+            <p>Mode, outcome, and AI provider distribution</p>
+
+            <div className="admin-metric-bars">
+              {(() => {
+                const total = Math.max(
+                  1,
+                  analytics?.overview?.totalAdaptationEvents ?? 0
+                );
+                const auto = analytics?.adaptations?.automatic ?? 0;
+                const manual = analytics?.adaptations?.manual ?? 0;
+                const ok = analytics?.adaptations?.successful ?? 0;
+                const fail = analytics?.adaptations?.failed ?? 0;
+                const providers = analytics?.adaptations?.providers || [];
+
+                return (
+                  <>
+                    <div className="admin-bar-row">
+                      <div className="admin-bar-label">
+                        <span>Automatic adaptations</span>
+                        <strong>{auto}</strong>
+                      </div>
+                      <div className="admin-bar-track">
+                        <div
+                          className="admin-bar-fill"
+                          style={{ width: `${Math.round((auto / total) * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="admin-bar-row">
+                      <div className="admin-bar-label">
+                        <span>Manual adaptations</span>
+                        <strong>{manual}</strong>
+                      </div>
+                      <div className="admin-bar-track">
+                        <div
+                          className="admin-bar-fill"
+                          style={{
+                            width: `${Math.round((manual / total) * 100)}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="admin-bar-row">
+                      <div className="admin-bar-label">
+                        <span>Successful generations</span>
+                        <strong>{ok}</strong>
+                      </div>
+                      <div className="admin-bar-track">
+                        <div
+                          className="admin-bar-fill success"
+                          style={{ width: `${Math.round((ok / total) * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="admin-bar-row">
+                      <div className="admin-bar-label">
+                        <span>Failed generations</span>
+                        <strong>{fail}</strong>
+                      </div>
+                      <div className="admin-bar-track">
+                        <div
+                          className="admin-bar-fill danger"
+                          style={{
+                            width: `${Math.round((fail / total) * 100)}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    {providers.map((item) => (
+                      <div className="admin-bar-row" key={item.provider}>
+                        <div className="admin-bar-label">
+                          <span>Provider: {item.provider}</span>
+                          <strong>{item.count}</strong>
+                        </div>
+                        <div className="admin-bar-track">
+                          <div
+                            className="admin-bar-fill"
+                            style={{
+                              width: `${Math.round(
+                                (item.count / total) * 100
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </>
+                );
+              })()}
+            </div>
+          </article>
+
+          <article className="admin-analytics-card">
+            <h3>Session &amp; Friction Trend</h3>
+            <p>Daily telemetry sessions across recent active days</p>
+
+            {(analytics?.trends?.sessions || []).length === 0 ? (
+              <p style={{ marginTop: "28px" }}>
+                No historical telemetry sessions recorded yet.
+              </p>
+            ) : (
+              <>
+                <div
+                  className="admin-trend-chart"
+                  role="img"
+                  aria-label="Bar chart of daily telemetry sessions"
+                >
+                  {(() => {
+                    const days = analytics.trends.sessions;
+                    const maxSessions = Math.max(
+                      1,
+                      ...days.map((d) => d.sessions)
+                    );
+
+                    return days.map((day) => (
+                      <div
+                        className="admin-trend-bar-wrap"
+                        key={day.date}
+                        title={`${day.date}: ${day.sessions} session(s), avg ${day.averageScore}/100, peak ${day.peakScore}/100`}
+                      >
+                        <div
+                          className="admin-trend-bar"
+                          style={{
+                            height: `${Math.max(
+                              8,
+                              Math.round((day.sessions / maxSessions) * 100)
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    ));
+                  })()}
+                </div>
+
+                <div className="admin-trend-caption">
+                  <span>{analytics.trends.sessions[0]?.date}</span>
+                  <span>
+                    {
+                      analytics.trends.sessions[
+                        analytics.trends.sessions.length - 1
+                      ]?.date
+                    }
+                  </span>
+                </div>
+              </>
+            )}
+          </article>
+        </section>
+
+        <section
+          className="admin-table-card"
+          style={{ marginBottom: "28px" }}
+        >
+          <div className="admin-table-heading">
+            <div>
+              <h3>Recent Adaptation Activity</h3>
+              <p>Latest anonymized adaptive UI events</p>
+            </div>
+            <span className="admin-record-count">
+              {(analytics?.recentActivity || []).length} recent
+            </span>
+          </div>
+
+          <div className="admin-table-scroll">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th>Type</th>
+                  <th>Provider</th>
+                  <th>Status</th>
+                  <th>Friction Score</th>
+                  <th>Severity</th>
+                  <th>Recorded</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(analytics?.recentActivity || []).length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="admin-empty-cell">
+                      No adaptation events recorded yet.
+                    </td>
+                  </tr>
+                ) : (
+                  analytics.recentActivity.map((event) => (
+                    <tr key={event.eventId || event.createdAt}>
+                      <td>
+                        <span className="admin-status admin-badge-neutral">
+                          {event.adaptationType}
+                        </span>
+                      </td>
+                      <td>{event.provider}</td>
+                      <td>
+                        <span
+                          className={
+                            event.status === "failed"
+                              ? "admin-status admin-badge-failed"
+                              : "admin-status"
+                          }
+                        >
+                          {event.status}
+                        </span>
+                      </td>
+                      <td>{event.score}/100</td>
+                      <td>{event.severity}</td>
+                      <td>{formatDate(event.createdAt)}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <p className="admin-analytics-note">
+          Note: Interaction friction scores are explainable rule-based
+          heuristics, not clinically validated cognitive-load measurements.
+        </p>
 
         <section className="admin-table-card">
           <div className="admin-table-heading">

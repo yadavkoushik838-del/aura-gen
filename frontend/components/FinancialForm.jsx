@@ -2,6 +2,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import {
+  ALLOWED_EMPLOYMENT_OPTIONS,
+  validateApplicationFields,
+} from "../lib/applicationValidation";
 
 const fields = [
   {
@@ -22,7 +26,7 @@ const fields = [
     name: "employment",
     label: "Employment status",
     type: "select",
-    options: ["Employed", "Self-employed", "Student", "Other"],
+    options: ALLOWED_EMPLOYMENT_OPTIONS,
   },
   {
     name: "annualIncome",
@@ -41,36 +45,39 @@ export default function FinancialForm({
   submitting = false,
 }) {
   const [step, setStep] = useState("details");
+  const [fieldErrors, setFieldErrors] = useState({});
 
   useEffect(() => {
     onStepChange?.(step);
   }, [step, onStepChange]);
 
+  function handleFieldChange(name, value) {
+    if (fieldErrors[name]) {
+      setFieldErrors((current) => {
+        const next = { ...current };
+        delete next[name];
+        return next;
+      });
+    }
+
+    onChange(name, value);
+  }
+
   function validateAndContinue(event) {
     event.preventDefault();
 
-    const missing = fields.filter(
-      (field) => !String(values[field.name] || "").trim()
+    const validation = validateApplicationFields(
+      values,
+      fields.map((field) => field.name)
     );
 
-    if (missing.length > 0) {
-      onValidationError(missing.length);
+    if (!validation.valid) {
+      setFieldErrors(validation.errors);
+      onValidationError?.(validation.errorCount);
       return;
     }
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email)) {
-      onValidationError(1);
-      return;
-    }
-
-    if (
-      !Number.isFinite(Number(values.annualIncome)) ||
-      Number(values.annualIncome) < 0
-    ) {
-      onValidationError(1);
-      return;
-    }
-
+    setFieldErrors({});
     setStep("review");
   }
 
@@ -128,43 +135,65 @@ export default function FinancialForm({
       noValidate
       aria-label="Financial application details"
     >
-      {fields.map((field) => (
-        <label className="field" key={field.name}>
-          <span>{field.label}</span>
+      {fields.map((field) => {
+        const errorMessage = fieldErrors[field.name];
+        const errorId = `${field.name}-error`;
 
-          {field.type === "select" ? (
-            <select
-              name={field.name}
-              required
-              value={values[field.name] || ""}
-              onChange={(event) =>
-                onChange(field.name, event.target.value)
-              }
-            >
-              <option value="">Select an option</option>
+        return (
+          <label className="field" key={field.name}>
+            <span>{field.label}</span>
 
-              {field.options.map((option) => (
-                <option key={option} value={option}>
-                  {option}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <input
-              name={field.name}
-              type={field.type}
-              required
-              min={field.type === "number" ? "0" : undefined}
-              autoComplete={field.autoComplete}
-              placeholder={field.placeholder}
-              value={values[field.name] || ""}
-              onChange={(event) =>
-                onChange(field.name, event.target.value)
-              }
-            />
-          )}
-        </label>
-      ))}
+            {field.type === "select" ? (
+              <select
+                name={field.name}
+                required
+                value={values[field.name] || ""}
+                aria-invalid={Boolean(errorMessage)}
+                aria-describedby={errorMessage ? errorId : undefined}
+                onChange={(event) =>
+                  handleFieldChange(field.name, event.target.value)
+                }
+              >
+                <option value="">Select an option</option>
+
+                {field.options.map((option) => (
+                  <option key={option} value={option}>
+                    {option}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                name={field.name}
+                type={field.type}
+                required
+                min={field.type === "number" ? "0" : undefined}
+                max={field.type === "number" ? "999999999999" : undefined}
+                step={field.type === "number" ? "1" : undefined}
+                inputMode={field.type === "number" ? "numeric" : undefined}
+                autoComplete={field.autoComplete}
+                placeholder={field.placeholder}
+                value={values[field.name] || ""}
+                aria-invalid={Boolean(errorMessage)}
+                aria-describedby={errorMessage ? errorId : undefined}
+                onChange={(event) =>
+                  handleFieldChange(field.name, event.target.value)
+                }
+              />
+            )}
+
+            {errorMessage && (
+              <span
+                id={errorId}
+                className="validation-error"
+                role="alert"
+              >
+                {errorMessage}
+              </span>
+            )}
+          </label>
+        );
+      })}
 
       <div className="form-actions">
         <button className="button button-primary" type="submit">

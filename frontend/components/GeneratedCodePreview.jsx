@@ -2,7 +2,23 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import * as Babel from "@babel/standalone";
+let babelLoaderPromise = null;
+
+async function loadBabel() {
+  if (typeof window === "undefined") {
+    throw new Error("JSX compilation is only available in the browser.");
+  }
+
+  if (!babelLoaderPromise) {
+    babelLoaderPromise = import("@babel/standalone").catch((err) => {
+      babelLoaderPromise = null;
+      throw err;
+    });
+  }
+
+  const babelModule = await babelLoaderPromise;
+  return babelModule.default || babelModule;
+}
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL ||
@@ -31,6 +47,8 @@ const ALLOWED_TAGS = [
   "h2",
   "h3",
   "h4",
+  "h5",
+  "h6",
   "section",
   "article",
   "header",
@@ -600,6 +618,20 @@ export default function GeneratedCodePreview({
             validationResult.message ||
             "Backend security validation rejected the generated code."
         );
+      }
+
+      setStatus(
+        "Backend validation successful. Compiling JSX..."
+      );
+
+      setStatus(
+        "Backend validation successful. Loading JSX compiler..."
+      );
+
+      const Babel = await loadBabel();
+
+      if (requestSignal.aborted || !isMountedRef.current) {
+        return false;
       }
 
       setStatus(

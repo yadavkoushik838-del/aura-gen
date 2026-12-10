@@ -91,6 +91,7 @@ export default function Home() {
 
   const manualRequestLock = useRef(false);
   const submissionLock = useRef(false);
+  const uiConfigRef = useRef(null);
   const manualRequestTimeout = useRef(null);
   const automaticTestTimeout = useRef(null);
 
@@ -265,6 +266,10 @@ export default function Home() {
             clearTimeout(automaticTestTimeout.current);
             automaticTestTimeout.current = null;
           }
+
+          if (uiConfigRef.current) {
+            return;
+          }
         }
 
         setSessionStats((current) => ({
@@ -307,6 +312,7 @@ export default function Home() {
           "adaptation"
         );
 
+        uiConfigRef.current = data.uiConfig;
         setUiConfig(data.uiConfig);
 
         setAiSource(
@@ -555,6 +561,7 @@ export default function Home() {
   }
 
   function startNewApplication() {
+    uiConfigRef.current = null;
     setSubmission(null);
     setUiConfig(null);
     setValues(initialValues);
@@ -580,6 +587,7 @@ export default function Home() {
 
     setAutomaticTestPending(false);
     setManualCooldown(0);
+    uiConfigRef.current = null;
     setSubmission(null);
     setUiConfig(null);
     setAiSource("Waiting for first adaptation");
@@ -1150,10 +1158,12 @@ export default function Home() {
               config={uiConfig}
               values={values}
               onChange={updateField}
+              onValidationError={reportValidationError}
               onSubmit={submitApplication}
               submitting={submitting}
               onStepChange={handleStepChange}
               onExit={() => {
+                uiConfigRef.current = null;
                 setUiConfig(null);
                 setActiveStep("personal");
                 setNotice(
