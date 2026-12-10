@@ -1,5 +1,7 @@
 node_modules/
 .next/
+build/
+out/
 dist/
 coverage/
 .env
@@ -7,12 +9,29 @@ coverage/
 !.env.example
 !.env.local.example
 .DS_Store
+Thumbs.db
 *.log
+*-Log.txt
+npm-debug.log*
+
+# Sensitive certificates and private keys
+*.pem
+*.key
+*.p12
+*.pfx
 
 # Local code backup snapshots
+*.bak
+*.backup
+*.before-*
+*-backup*/
+frontend-pre-upgrade/
 *.cache-backup
 *.cache-v2-backup
 *.performance-backup
 *.week4-backup
-
 *.cancellation-backup
+*.pre-integration-backup
+*.midreview-backup
+*.live-preview-backup
+*.preview-fix-backup
