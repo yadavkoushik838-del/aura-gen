@@ -1003,7 +1003,11 @@ export default function GeneratedCodePreview({
         style={{
           marginTop: "6px",
           fontSize: "12px",
-          color: "#6b7280",
+          color: source.length >= 20000
+            ? "#dc2626"
+            : source.length >= 18000
+              ? "#d97706"
+              : "#6b7280",
           textAlign: "right",
         }}
       >
