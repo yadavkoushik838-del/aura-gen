@@ -182,6 +182,12 @@ function createPerformanceMetrics(finalData) {
 }
 
 export async function* generateCodeStream({ signal } = {}) {
+  if (signal?.aborted) {
+    const abortError = new Error("Generated code stream aborted.");
+    abortError.name = "AbortError";
+    throw abortError;
+  }
+
   const cacheKey = createGenerationCacheKey();
 
   // Reuse a previously validated component when available.
@@ -218,39 +224,50 @@ export async function* generateCodeStream({ signal } = {}) {
     }
   }
 
-  const timeoutSignal = AbortSignal.timeout(
+  const timeoutController = new AbortController();
+  const timeout = setTimeout(
+    () => timeoutController.abort(),
     GENERATION_TIMEOUT_MS
   );
 
   const requestSignal = signal
-    ? AbortSignal.any([signal, timeoutSignal])
-    : timeoutSignal;
+    ? AbortSignal.any([signal, timeoutController.signal])
+    : timeoutController.signal;
 
-  const response = await fetch(OLLAMA_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: OLLAMA_MODEL,
-      prompt: GENERATION_PROMPT,
-      stream: true,
-      keep_alive: "10m",
-      options: {
-        temperature: 0.2,
-        num_predict: 2000,
+  let response;
+
+  try {
+    response = await fetch(OLLAMA_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
       },
-    }),
-    signal: requestSignal,
-  });
+      body: JSON.stringify({
+        model: OLLAMA_MODEL,
+        prompt: GENERATION_PROMPT,
+        stream: true,
+        keep_alive: "10m",
+        options: {
+          temperature: 0.2,
+          num_predict: 2000,
+        },
+      }),
+      signal: requestSignal,
+    });
+  } catch (error) {
+    clearTimeout(timeout);
+    throw error;
+  }
 
   if (!response.ok) {
+    clearTimeout(timeout);
     throw new Error(
       `Ollama returned HTTP ${response.status}.`
     );
   }
 
   if (!response.body) {
+    clearTimeout(timeout);
     throw new Error("Ollama returned an empty response stream.");
   }
 
@@ -357,8 +374,8 @@ export async function* generateCodeStream({ signal } = {}) {
 
     const performance = createPerformanceMetrics(finalData);
 
-    // Cache only successful, validated Ollama-generated components.
-    if (validation.valid) {
+    // Cache only successful, non-aborted, validated Ollama-generated components.
+    if (!signal?.aborted && validation.valid) {
       cacheSuccessfulGeneration(cacheKey, {
         generatedBy: "ollama",
         source,
@@ -375,6 +392,16 @@ export async function* generateCodeStream({ signal } = {}) {
       cacheHit: false,
     };
   } finally {
+    clearTimeout(timeout);
+
+    if (
+      signal?.aborted ||
+      timeoutController.signal.aborted ||
+      !generationFinished
+    ) {
+      await reader.cancel().catch(() => {});
+    }
+
     reader.releaseLock();
   }
 }

@@ -321,6 +321,7 @@ export async function generateAdaptiveUIWithAI(
     return {
       ...generateAdaptiveUI(safeMetrics, safeContext),
       generatedBy: "simulated-fallback",
+      aborted: true,
     };
   }
 
@@ -371,6 +372,14 @@ export async function generateAdaptiveUIWithAI(
 
     const body = await response.json();
 
+    if (options.signal?.aborted) {
+      return {
+        ...generateAdaptiveUI(safeMetrics, safeContext),
+        generatedBy: "simulated-fallback",
+        aborted: true,
+      };
+    }
+
     if (
       !body ||
       typeof body.response !== "string"
@@ -390,6 +399,14 @@ export async function generateAdaptiveUIWithAI(
 
     return result;
   } catch (error) {
+    if (options.signal?.aborted) {
+      return {
+        ...generateAdaptiveUI(safeMetrics, safeContext),
+        generatedBy: "simulated-fallback",
+        aborted: true,
+      };
+    }
+
     console.warn(
       `Ollama unavailable; using safe simulated adaptation: ${error.message}`
     );

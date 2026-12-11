@@ -217,3 +217,64 @@ test("does not cache invalid generated source", async () => {
     clearGenerationCache();
   }
 });
+
+test("aborts pre-aborted or in-flight code generation stream and cancels underlying reader", async () => {
+  clearGenerationCache();
+
+  const preAborted = new AbortController();
+  preAborted.abort();
+
+  let fetchCalled = false;
+  globalThis.fetch = async () => {
+    fetchCalled = true;
+    return new Response("", { status: 200 });
+  };
+
+  try {
+    await assert.rejects(
+      async () => {
+        for await (const _event of generateCodeStream({ signal: preAborted.signal })) {
+          // Should reject immediately.
+        }
+      },
+      (err) => err.name === "AbortError"
+    );
+    assert.equal(fetchCalled, false);
+
+    // Mid-stream abort cancels the stream reader cleanly.
+    const runtimeAbort = new AbortController();
+    let readerCancelled = false;
+
+    const hangingBody = new ReadableStream({
+      pull(streamController) {
+        streamController.enqueue(
+          new TextEncoder().encode(
+            `${JSON.stringify({ response: "<div>Part", done: false })}\n`
+          )
+        );
+      },
+      cancel() {
+        readerCancelled = true;
+      },
+    });
+
+    globalThis.fetch = async () =>
+      new Response(hangingBody, {
+        status: 200,
+        headers: { "Content-Type": "application/x-ndjson" },
+      });
+
+    const received = [];
+    for await (const event of generateCodeStream({ signal: runtimeAbort.signal })) {
+      received.push(event);
+      runtimeAbort.abort();
+      break;
+    }
+
+    assert.equal(received.length, 1);
+    assert.equal(readerCancelled, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearGenerationCache();
+  }
+});

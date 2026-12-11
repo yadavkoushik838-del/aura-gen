@@ -1,4 +1,9 @@
 
+const ALLOWED_MODES = [
+  "standard",
+  "wizard",
+];
+
 const ALLOWED_FIELDS = [
   "fullName",
   "email",
@@ -73,6 +78,12 @@ export function sanitizeUIContext(input = {}) {
         : "not-checked",
     }));
 
+  const activeMode =
+    typeof input.activeMode === "string" &&
+    ALLOWED_MODES.includes(input.activeMode)
+      ? input.activeMode
+      : "standard";
+
   const currentStep = ALLOWED_STEPS.includes(input.currentStep)
     ? input.currentStep
     : "personal";
@@ -83,6 +94,7 @@ export function sanitizeUIContext(input = {}) {
   );
 
   return {
+    activeMode,
     currentStep,
     completedFieldCount,
     validationErrorCount: safeInteger(

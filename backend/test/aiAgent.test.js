@@ -658,7 +658,7 @@ test("Ollama cold-start timeout activates simulated fallback cleanly", async () 
   }
 });
 
-test("external AbortSignal cancels Ollama adaptation immediately and returns fallback", async () => {
+test("external AbortSignal cancels Ollama adaptation immediately and marks aborted without warning", async () => {
   process.env.AI_PROVIDER = "ollama";
 
   let fetchCalled = false;
@@ -678,6 +678,36 @@ test("external AbortSignal cancels Ollama adaptation immediately and returns fal
     );
 
     assert.equal(fetchCalled, false);
+    assert.equal(result.generatedBy, "simulated-fallback");
+    assert.equal(result.aborted, true);
+  } finally {
+    restoreEnvironment();
+  }
+});
+
+test("external AbortSignal mid-flight marks response aborted separately from genuine fallback failures", async () => {
+  process.env.AI_PROVIDER = "ollama";
+
+  const controller = new AbortController();
+
+  globalThis.fetch = (_url, options) =>
+    new Promise((_resolve, reject) => {
+      options.signal.addEventListener("abort", () => {
+        const err = new Error("Request aborted");
+        err.name = "AbortError";
+        reject(err);
+      });
+      setTimeout(() => controller.abort(), 15);
+    });
+
+  try {
+    const result = await generateAdaptiveUIWithAI(
+      { rageClicks: 3 },
+      { completedFieldCount: 2 },
+      { signal: controller.signal, timeoutMs: 5000 }
+    );
+
+    assert.equal(result.aborted, true);
     assert.equal(result.generatedBy, "simulated-fallback");
   } finally {
     restoreEnvironment();

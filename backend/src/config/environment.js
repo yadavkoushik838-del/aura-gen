@@ -1,4 +1,148 @@
 
+import { isIP } from "node:net";
+
+const MAX_TRUSTED_PROXY_HOPS = 10;
+const TRUST_PROXY_PRESETS = new Set([
+  "loopback",
+  "linklocal",
+  "uniquelocal",
+]);
+
+function isValidCidr(value) {
+  const parts = value.split("/");
+
+  if (parts.length !== 2) {
+    return false;
+  }
+
+  const [ipPart, prefixPart] = parts;
+  const ipVersion = isIP(ipPart);
+
+  if (
+    ipVersion === 0 ||
+    ipPart.includes("%") ||
+    !/^\d{1,3}$/.test(prefixPart)
+  ) {
+    return false;
+  }
+
+  const prefix = Number(prefixPart);
+  const maxPrefix = ipVersion === 4 ? 32 : 128;
+
+  // Reject /0 wildcard CIDRs because they trust every client IP.
+  return (
+    Number.isInteger(prefix) &&
+    prefix >= 1 &&
+    prefix <= maxPrefix
+  );
+}
+
+export function parseTrustProxy(rawValue) {
+  if (rawValue === undefined || rawValue === null) {
+    return { valid: true, value: false };
+  }
+
+  if (typeof rawValue === "boolean") {
+    if (rawValue === false) {
+      return { valid: true, value: false };
+    }
+
+    return {
+      valid: false,
+      error:
+        "TRUST_PROXY cannot be true or wildcard; use false, hop count 1-10, preset, IP, or non-wildcard CIDR.",
+    };
+  }
+
+  const normalized = String(rawValue).trim();
+
+  if (!normalized) {
+    return { valid: true, value: false };
+  }
+
+  const lower = normalized.toLowerCase();
+
+  if (lower === "false" || lower === "off" || lower === "no") {
+    return { valid: true, value: false };
+  }
+
+  if (
+    lower === "true" ||
+    lower === "on" ||
+    lower === "yes" ||
+    lower === "*" ||
+    lower === "all"
+  ) {
+    return {
+      valid: false,
+      error:
+        "TRUST_PROXY cannot be true or wildcard; use false, hop count 1-10, preset, IP, or non-wildcard CIDR.",
+    };
+  }
+
+  if (/^-?\d+(\.\d+)?$/.test(normalized)) {
+    const hops = Number(normalized);
+
+    if (
+      !Number.isInteger(hops) ||
+      hops < 0 ||
+      hops > MAX_TRUSTED_PROXY_HOPS
+    ) {
+      return {
+        valid: false,
+        error: `TRUST_PROXY hop count must be an integer between 0 and ${MAX_TRUSTED_PROXY_HOPS}.`,
+      };
+    }
+
+    return {
+      valid: true,
+      value: hops === 0 ? false : hops,
+    };
+  }
+
+  const entries = normalized
+    .split(",")
+    .map((entry) => entry.trim());
+
+  if (entries.some((entry) => entry.length === 0)) {
+    return {
+      valid: false,
+      error: "TRUST_PROXY must not contain empty entries.",
+    };
+  }
+
+  for (const entry of entries) {
+    const entryLower = entry.toLowerCase();
+
+    if (TRUST_PROXY_PRESETS.has(entryLower)) {
+      continue;
+    }
+
+    if (
+      !entry.includes("%") &&
+      (isIP(entry) !== 0 || isValidCidr(entry))
+    ) {
+      continue;
+    }
+
+    return {
+      valid: false,
+      error: `Invalid TRUST_PROXY entry "${entry}". Use false, hop count 1-${MAX_TRUSTED_PROXY_HOPS}, preset (loopback, linklocal, uniquelocal), IP, or non-wildcard CIDR.`,
+    };
+  }
+
+  const canonical = entries.map((entry) =>
+    TRUST_PROXY_PRESETS.has(entry.toLowerCase())
+      ? entry.toLowerCase()
+      : entry
+  );
+
+  return {
+    valid: true,
+    value: canonical.length === 1 ? canonical[0] : canonical,
+  };
+}
+
 const DEFAULTS = {
   nodeEnv: "development",
   port: 4000,
@@ -7,6 +151,7 @@ const DEFAULTS = {
   ollamaModel: "llama3.2:3b",
   timeout: 30000,
   logLevel: "info",
+  trustProxy: false,
 };
 
 export function validateEnvironment(env = process.env) {
@@ -24,6 +169,9 @@ export function validateEnvironment(env = process.env) {
     env.AI_TIMEOUT_MS || DEFAULTS.timeout
   );
   const logLevel = env.LOG_LEVEL || DEFAULTS.logLevel;
+  const trustProxyResult = parseTrustProxy(
+    env.TRUST_PROXY ?? DEFAULTS.trustProxy
+  );
 
   // MongoDB configuration
   const mongoUri = env.MONGODB_URI || "";
@@ -71,6 +219,10 @@ export function validateEnvironment(env = process.env) {
 
   if (!allowedLogLevels.includes(logLevel)) {
     errors.push("LOG_LEVEL must be a valid Pino log level.");
+  }
+
+  if (!trustProxyResult.valid) {
+    errors.push(trustProxyResult.error);
   }
 
   // MongoDB URI validation
@@ -167,6 +319,7 @@ export function validateEnvironment(env = process.env) {
     ollamaModel,
     timeout,
     logLevel,
+    trustProxy: trustProxyResult.value,
     configuredOrigins,
     mongoUri,
     adminUsername,

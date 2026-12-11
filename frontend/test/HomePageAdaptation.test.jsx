@@ -123,8 +123,50 @@ describe("Home page wizard step stability", () => {
       screen.queryByText("Automatic Replacement Form")
     ).not.toBeInTheDocument();
     expect(screen.getByLabelText(/annual income/i)).toHaveValue(600000);
-    expect(screen.getByText("Automatic adaptations").nextSibling).toHaveTextContent(
-      "0"
-    );
+    expect(
+      screen.getByText("Automatic adaptations").nextSibling
+    ).toHaveTextContent("0");
+  });
+
+  it("emits activeMode wizard on adaptation and standard when returning to full form", async () => {
+    socketListeners.clear();
+    mockSocket.emit.mockReset();
+    mockSocket.on.mockClear();
+
+    render(<Home />);
+
+    act(() => {
+      socketListeners.get("connect")?.();
+    });
+
+    const initialContexts = mockSocket.emit.mock.calls
+      .filter(([event]) => event === "ui-context")
+      .map(([, payload]) => payload);
+    expect(initialContexts.length).toBeGreaterThanOrEqual(1);
+    expect(initialContexts.at(-1).activeMode).toBe("standard");
+
+    act(() => {
+      socketListeners.get("adapt-ui")?.({
+        adaptationType: "manual",
+        score: 40,
+        uiConfig: createWizardConfig("Wizard Mode Test"),
+      });
+    });
+
+    await screen.findByText(/STEP 1 \/ 3/i);
+
+    const wizardContexts = mockSocket.emit.mock.calls
+      .filter(([event]) => event === "ui-context")
+      .map(([, payload]) => payload);
+    expect(wizardContexts.at(-1).activeMode).toBe("wizard");
+
+    fireEvent.click(screen.getByRole("button", { name: /return to full form/i }));
+
+    await waitFor(() => {
+      const latestContexts = mockSocket.emit.mock.calls
+        .filter(([event]) => event === "ui-context")
+        .map(([, payload]) => payload);
+      expect(latestContexts.at(-1).activeMode).toBe("standard");
+    });
   });
 });

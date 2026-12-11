@@ -21,6 +21,7 @@ import {
 import { getAdminAnalytics } from "./adminAnalytics.js";
 
 import { logAuditEvent } from "./auditLogger.js";
+import { evaluateAdminRequestOrigin } from "./security/originPolicy.js";
 
 const COOKIE_NAME = "auragen_admin_session";
 const SESSION_MAX_AGE_SECONDS = 8 * 60 * 60;
@@ -129,11 +130,13 @@ export function createAdminRouter({
 }) {
   const router = express.Router();
 
-  // Require a trusted browser origin for every admin request.
+  // Require verified browser origin or same-origin read metadata on admin requests.
   router.use((req, res, next) => {
-    const origin = req.get("origin");
+    const decision = evaluateAdminRequestOrigin(req, {
+      isAllowedOrigin,
+    });
 
-    if (!origin || !isAllowedOrigin(origin)) {
+    if (!decision.allowed) {
       return res.status(403).json({
         status: "error",
         message: "Request origin is not allowed.",

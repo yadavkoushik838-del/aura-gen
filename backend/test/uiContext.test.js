@@ -31,6 +31,7 @@ test("accepts valid UI context metadata", () => {
   });
 
   assert.deepEqual(result, {
+    activeMode: "standard",
     currentStep: "employment",
     completedFieldCount: 2,
     validationErrorCount: 1,
@@ -57,6 +58,7 @@ test("accepts valid UI context metadata", () => {
 
 test("uses safe defaults for invalid input", () => {
   assert.deepEqual(sanitizeUIContext(null), {
+    activeMode: "standard",
     currentStep: "personal",
     completedFieldCount: 0,
     validationErrorCount: 0,
@@ -196,4 +198,21 @@ test("does not return actual form values", () => {
     JSON.stringify(result).includes("private@example.com"),
     false
   );
+});
+
+// ==========================================
+// ACTIVE MODE ALLOWLIST
+// ==========================================
+
+test("accepts standard and wizard activeMode values and normalizes invalid modes", () => {
+  assert.equal(sanitizeUIContext({ activeMode: "standard" }).activeMode, "standard");
+  assert.equal(sanitizeUIContext({ activeMode: "wizard" }).activeMode, "wizard");
+
+  for (const invalidMode of ["WIZARD", "admin", "", null, 123, {}, []]) {
+    assert.equal(
+      sanitizeUIContext({ activeMode: invalidMode }).activeMode,
+      "standard",
+      `Expected ${String(invalidMode)} to normalize to standard`
+    );
+  }
 });

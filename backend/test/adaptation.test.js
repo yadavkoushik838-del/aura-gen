@@ -2,6 +2,7 @@
 import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import http from "node:http";
 import net from "node:net";
 import { fileURLToPath } from "node:url";
 import { io } from "socket.io-client";
@@ -249,5 +250,129 @@ test("AuraGen adaptation integration", async (t) => {
     );
   } finally {
     socket.disconnect();
+  }
+});
+
+test("wizard activeMode suppresses Ollama automatic adaptation over Socket.IO and switching back restores it", async () => {
+  let ollamaCallCount = 0;
+
+  const mockOllama = http.createServer((_req, res) => {
+    ollamaCallCount += 1;
+    const responsePayload = {
+      title: `Ollama Call ${ollamaCallCount}`,
+      explanation: "Clearer step-by-step guidance.",
+      steps: [
+        {
+          id: "personal",
+          title: "Personal details",
+          description: "Enter your name and email.",
+          fields: [
+            { name: "fullName", label: "Full name" },
+            { name: "email", label: "Email address" },
+          ],
+        },
+        {
+          id: "employment",
+          title: "Employment details",
+          description: "Tell us about your work.",
+          fields: [
+            { name: "employment", label: "Employment status" },
+            { name: "annualIncome", label: "Annual income" },
+          ],
+        },
+        {
+          id: "review",
+          title: "Review your details",
+          description: "Confirm before submitting.",
+          fields: [],
+        },
+      ],
+    };
+
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ response: JSON.stringify(responsePayload) }));
+  });
+
+  await new Promise((resolve) => mockOllama.listen(0, "127.0.0.1", resolve));
+  const mockOllamaPort = mockOllama.address().port;
+  const isolatedPort = await getAvailablePort();
+  const isolatedUrl = `http://127.0.0.1:${isolatedPort}`;
+
+  const child = spawn(process.execPath, ["src/server.js"], {
+    cwd: backendDirectory,
+    env: {
+      ...process.env,
+      NODE_ENV: "test",
+      PORT: String(isolatedPort),
+      AI_PROVIDER: "ollama",
+      OLLAMA_URL: `http://127.0.0.1:${mockOllamaPort}/api/generate`,
+      LOG_LEVEL: "silent",
+    },
+    stdio: "ignore",
+  });
+
+  let client;
+
+  try {
+    for (let i = 0; i < 40; i += 1) {
+      if (child.exitCode !== null) {
+        throw new Error(`Isolated test server exited (${child.exitCode}).`);
+      }
+
+      try {
+        const res = await fetch(`${isolatedUrl}/health`);
+        if (res.ok) break;
+      } catch {
+        // Server still starting.
+      }
+
+      await new Promise((r) => setTimeout(r, 150));
+    }
+
+    client = io(isolatedUrl, {
+      transports: ["websocket"],
+      reconnection: false,
+      timeout: 4000,
+    });
+
+    await new Promise((resolve, reject) => {
+      client.once("connect", resolve);
+      client.once("connect_error", reject);
+    });
+
+    // 1. Switch to wizard mode and push score >= 60 -> Ollama must NOT be called.
+    client.emit("ui-context", { activeMode: "wizard", currentStep: "personal" });
+
+    const scorePromise = waitForEvent(client, "load-score");
+    const noAutoAdapt = expectNoEvent(client, "adapt-ui", 400);
+    client.emit("telemetry", { rageClicks: 4, hesitations: 4 });
+
+    const analysis = await scorePromise;
+    assert.ok(analysis.score >= 60);
+    await noAutoAdapt;
+    assert.equal(ollamaCallCount, 0);
+
+    // 2. Manual adaptation in wizard mode must still invoke Ollama.
+    const manualPromise = waitForEvent(client, "adapt-ui");
+    client.emit("request-adaptation", { completedFieldCount: 1 });
+    const manualAdapt = await manualPromise;
+    assert.equal(manualAdapt.adaptationType, "manual");
+    assert.equal(manualAdapt.uiConfig.generatedBy, "ollama");
+    assert.equal(ollamaCallCount, 1);
+
+    // 3. Switch back to standard mode and emit another friction signal -> auto adaptation restores.
+    client.emit("ui-context", { activeMode: "standard", currentStep: "personal" });
+    const autoPromise = waitForEvent(client, "adapt-ui");
+    client.emit("telemetry", { hesitations: 1 });
+    const autoAdapt = await autoPromise;
+    assert.equal(autoAdapt.adaptationType, "automatic");
+    assert.equal(autoAdapt.uiConfig.generatedBy, "ollama");
+    assert.equal(ollamaCallCount, 2);
+  } finally {
+    client?.disconnect();
+    if (child.exitCode === null) {
+      child.kill("SIGTERM");
+    }
+    await new Promise((resolve) => mockOllama.close(resolve));
   }
 });
