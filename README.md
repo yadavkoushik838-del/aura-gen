@@ -26,7 +26,7 @@ AuraGen is a full-stack final-year B.Tech engineering project that monitors real
 | **Backend** | Node.js (ESM), Express `4.21.2`, Socket.IO `4.8.1`, `@babel/parser` & `@babel/traverse` `8.1.2`, Helmet `8.3.0`, `express-rate-limit` `8.7.2`, Pino `10.4.0` |
 | **Database** | MongoDB (`mongodb` native driver `7.8.0`) |
 | **Local AI** | Ollama (`/api/generate`, default model `llama3.2:3b`) + deterministic simulated fallback |
-| **Testing** | Backend: `node --test` (`154` tests) · Frontend: `node --test` + Vitest `5.1.2` + React Testing Library `16.3.3` + `jsdom` (`25` tests) |
+| **Testing** | Backend: `node --test` (`177` tests) · Frontend: `node --test` + Vitest `5.1.2` + React Testing Library `16.3.3` + `jsdom` (`26` tests) |
 | **Containers** | Dockerfiles (`node:22-alpine`) + `docker-compose.yml` |
 
 ---
@@ -146,11 +146,11 @@ Open `http://localhost:3000` for the adaptive workspace and `http://localhost:30
 ## Testing & Production Builds
 
 ```powershell
-# Backend unit & integration tests (154 passing tests)
+# Backend unit & integration tests (177 passing tests)
 cd backend
 npm test
 
-# Frontend validation + component/hook tests (25 passing tests)
+# Frontend validation + component/hook tests (26 passing tests)
 cd ..\frontend
 npm test
 
@@ -173,11 +173,19 @@ docker compose --env-file ./backend/.env up --build
 
 ---
 
-## Implementation & Verification Scope
+## Current Project Verification Status
 
-* **Verified in this repository:** Backend unit/integration suite (`154/154`), frontend validation and Vitest component/hook suite (`25/25`), and Next.js production build (`next build`).
-* **Verified live integration:** Full-stack verification against live MongoDB Atlas and local Ollama (`llama3.2:3b`) confirmed `/ready` (`200`), anonymized `telemetry_sessions` and `adaptation_events` persistence, admin authentication and `GET /api/admin/analytics` aggregations, live AI wizard/JSX adaptation, and sandboxed preview validation.
-* **Architecture note:** The main adaptive workflow renders `AdaptiveWizard` from AI-generated JSON copy, while `GeneratedCodePreview` is an independent developer sandbox demonstrating live Ollama JSX streaming, AST validation, and iframe isolation.
-* **Remaining environment & future scope:**
-  * Docker Compose container build and `docker compose config` validation (requires Docker installed on the host).
-  * Automated browser E2E test suite (e.g., Playwright) remains a recommended future enhancement.
+* **Backend tests:** `177/177` passed (`node --test`).
+* **Frontend tests:** `26/26` passed (`node --test` validation tests and Vitest / React Testing Library).
+* **Next.js production build:** Successful (`npm run build`).
+* **Docker image builds:** Successful in GitHub Actions (backend and multi-stage frontend images).
+* **GitHub Actions CI:** Successful (backend tests, frontend tests/build, and Docker validation).
+* **Live integration & architecture scope:** Full-stack verification against live MongoDB Atlas and local Ollama (`llama3.2:3b`) confirmed `/ready` (`200`), anonymized `telemetry_sessions` and `adaptation_events` persistence, admin authentication and `GET /api/admin/analytics` aggregations, live AI wizard/JSX adaptation, and sandboxed preview validation. The main adaptive workflow renders `AdaptiveWizard` from AI-generated JSON copy, while `GeneratedCodePreview` is an independent developer sandbox demonstrating live Ollama JSX streaming, AST validation, and iframe isolation.
+
+### Future Scope
+
+These optional improvements are not implemented in the current version and remain future work:
+
+* **Production deployment:** Hosting behind a production TLS reverse proxy with configured `TRUST_PROXY` and HTTPS `CLIENT_ORIGIN` settings.
+* **Playwright E2E automation:** Automated end-to-end browser test coverage across adaptive workflows, form submission, and admin analytics.
+* **Empirical usability studies:** Controlled user evaluations measuring real-world task efficiency and usability beyond heuristic interaction-friction scores.
